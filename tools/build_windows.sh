@@ -9,8 +9,8 @@
 #   src/, third_party/neogeorecomp/include/   headers the generated code includes
 #   shaders/, fonts/, licenses/
 #
-# Needs: x86_64-w64-mingw32-gcc/g++, SDL2 for MinGW (Fedora: mingw64-gcc-c++ mingw64-SDL2), a native build
-# of m68kmake (build/cmake), git, curl; for shaders also cargo with the x86_64-pc-windows-gnu target.
+# Needs: x86_64-w64-mingw32-gcc/g++, SDL2 for MinGW (Fedora: mingw64-gcc-c++ mingw64-SDL2), a host C compiler,
+# git, curl; for shaders also cargo with the x86_64-pc-windows-gnu target.
 #   tools/build_windows.sh
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -26,17 +26,16 @@ TCC_COMMIT=79ba9908               # TinyCC (mob branch, LGPL-2.1)
 mkdir -p "$DEPS"
 
 # --- native m68kmake (generates Musashi's opcode tables during the build) ---
-if [ ! -x "$ROOT/build/cmake/m68kmake" ]; then
-    cmake -S "$ROOT" -B "$ROOT/build/cmake" -DCMAKE_BUILD_TYPE=Release >/dev/null
-    cmake --build "$ROOT/build/cmake" --target m68kmake >/dev/null
-fi
+HOST_M68KMAKE="$ROOT/build/win-host/m68kmake"
+mkdir -p "$(dirname "$HOST_M68KMAKE")"
+[ -x "$HOST_M68KMAKE" ] || cc -O2 -w -o "$HOST_M68KMAKE" "$ROOT/third_party/musashi/m68kmake.c"
 
 # --- launcher and translator for Windows ---
 # PKG_CONFIG_LIBDIR set (e.g. to the official SDL2 MinGW package): plain pkg-config reads only that folder
 PKGCFG=""
 [ -n "${PKG_CONFIG_LIBDIR:-}" ] && PKGCFG="-DPKG_CONFIG_EXECUTABLE=$(command -v pkg-config)"
 cmake -S "$ROOT" -B "$BUILD" -DCMAKE_TOOLCHAIN_FILE="$ROOT/cmake/mingw64.cmake" -DCMAKE_BUILD_TYPE=Release \
-      -DNGL_MINGW_ROOT="$MINGW" -DNGL_HOST_M68KMAKE="$ROOT/build/cmake/m68kmake" $PKGCFG >/dev/null
+      -DNGL_MINGW_ROOT="$MINGW" -DNGL_HOST_M68KMAKE="$HOST_M68KMAKE" $PKGCFG >/dev/null
 cmake --build "$BUILD" -j"$(nproc)" --target neogeo-launcher m68krecomp
 x86_64-w64-mingw32-strip "$BUILD/neogeo-launcher.exe" "$BUILD/m68krecomp.exe"
 
