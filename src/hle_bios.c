@@ -11,6 +11,7 @@
 #include "m68k.h"
 #include "recomp_rt.h"
 #include "savestate.h"
+#include "platform.h"
 #include <string.h>
 #include <ctype.h>
 #include <stdlib.h>
@@ -530,9 +531,9 @@ static void card_path(char *out, size_t n, uint16_t ngh, int sub)
 static void card_mkdir(void)
 {
     char p[600];
-    mkdir(ng->save_dir, 0755);
+    plat_mkdir(ng->save_dir);
     snprintf(p, sizeof p, "%s/card", ng->save_dir);
-    mkdir(p, 0755);
+    plat_mkdir(p);
 }
 
 static uint8_t card_command(void)
@@ -593,7 +594,7 @@ static uint8_t card_command(void)
         if (!f) return 0x84;
         for (uint16_t i = 0; i < size; i++) fputc(bus_read8(ptr + i), f);
         bool ok = fclose(f) == 0;
-        if (!ok || rename(tmp, path)) return 0x84;
+        if (!ok || plat_rename(tmp, path)) return 0x84;
         return 0;
     }
     case 4: /* delete */

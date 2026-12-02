@@ -290,6 +290,24 @@ Collected wishes, not yet scheduled. The order is a suggestion.
   (the `.slangp` with relative paths to its passes, includes and LUTs), Vulkan GLSL slang presets work as-is
   (librashader translates them), and how to check one with `NGL_SHADER_CHECK`.
 
+**Windows** ✅ (0.9, 2026-12-02; tested under Wine 11, not yet on real Windows)
+- Portable ZIP: `neogeo-launcher.exe`, `m68krecomp.exe`, SDL2/SDL3, `librashader.dll` (C++ runtime static),
+  `python/` (embeddable package 3.15), `tcc/` (TinyCC from source, LGPL), headers, shaders, fonts, licences.
+  `plat_init()` points XDG_CONFIG/DATA/CACHE_HOME and TMP/TEMP to `<exe>/user/...`; nothing outside the folder.
+- `src/platform.{h,c}`: processes (CreateProcess + job object for "cancel the whole tree"; fork/exec on Linux),
+  capture of stdout, LoadLibrary, UTF-8 paths (manifest: active code page UTF-8, DPI aware), atomic rename
+  (MoveFileEx), drive list for the folder browser, console attach for `--version`/`--headless`.
+- Game libraries: a DLL cannot import from the .exe, so generated code is compiled with `-DNGL_HOST_TABLE`
+  (cpu.h/bus.h variables become pointers, functions wrappers in `src/rt/ngl_host_impl.h`); the launcher calls
+  `ngl_bind(&host)` after loading and finds tables through `ngl_lookup` (TinyCC exports only marked symbols).
+- Measured under Wine: Metal Slug and Last Blade 2 CD translate in 8 s each with TinyCC (gcc on Linux: minutes),
+  100 % native, frames identical to the Linux interpreter; TinyCC code 664 frames/s headless (gcc -O1: 867).
+- Build: `tools/build_windows.sh` (Fedora: mingw64-gcc-c++ mingw64-SDL2 rust-std-static-x86_64-pc-windows-gnu;
+  TinyCC's runtime library is compiled by a Linux-hosted cross tcc, so nothing runs under Wine); release
+  workflow job `windows` on Ubuntu with the official SDL2 MinGW package.
+- Open: test on real Windows (OpenGL window, shaders, gamepads, audio); SmartScreen warns about unsigned .exe
+  files; Windows on ARM.
+
 **Graphics API: OpenGL, Vulkan or both** (to decide)
 - Now: OpenGL 3.3 with librashader's GL runtime. The slang presets are written for Vulkan GLSL; librashader
   translates them via SPIR-V for OpenGL. All 816 bundled presets compile this way.

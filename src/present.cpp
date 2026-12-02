@@ -11,6 +11,19 @@
 #define GL_GLEXT_PROTOTYPES 1
 #include <GL/gl.h>
 #include <GL/glext.h>
+#ifdef _WIN32
+/* Windows' opengl32.dll exports only OpenGL 1.1; the framebuffer functions come from the driver */
+static PFNGLGENFRAMEBUFFERSPROC p_glGenFramebuffers;
+static PFNGLDELETEFRAMEBUFFERSPROC p_glDeleteFramebuffers;
+static PFNGLBINDFRAMEBUFFERPROC p_glBindFramebuffer;
+static PFNGLFRAMEBUFFERTEXTURE2DPROC p_glFramebufferTexture2D;
+static PFNGLBLITFRAMEBUFFERPROC p_glBlitFramebuffer;
+#define glGenFramebuffers p_glGenFramebuffers
+#define glDeleteFramebuffers p_glDeleteFramebuffers
+#define glBindFramebuffer p_glBindFramebuffer
+#define glFramebufferTexture2D p_glFramebufferTexture2D
+#define glBlitFramebuffer p_glBlitFramebuffer
+#endif
 #include <SDL.h>
 
 #include "imgui.h"
@@ -31,8 +44,7 @@
 #include <dirent.h>
 #include <functional>
 #include <memory>
-#include <dlfcn.h>
-#include <libgen.h>
+#include "platform.h"
 #include <string>
 #include <strings.h>
 #include <sys/stat.h>
@@ -84,14 +96,7 @@ struct Libra {
     PFN_libra_error_free error_free = nullptr;
 } libra;
 
-std::string exe_dir()
-{
-    char exe[4096];
-    ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
-    if (n <= 0) return ".";
-    exe[n] = 0;
-    return dirname(exe);
-}
+std::string exe_dir() { return plat_exe_dir(); }
 
 bool libra_open()
 {
@@ -99,14 +104,17 @@ bool libra_open()
     libra.tried = true;
     std::vector<std::string> cands;
     if (const char *e = getenv("NGL_LIBRASHADER")) cands.push_back(e);
+#ifdef _WIN32
+    cands.push_back(exe_dir() + "/librashader.dll");                         /* Windows package */
+#endif
     cands.push_back(exe_dir() + "/librashader.so");
     cands.push_back(exe_dir() + "/../deps/librashader/librashader.so");
     cands.push_back(exe_dir() + "/../lib/neogeo-launcher/librashader.so");   /* installed / AppImage */
     cands.push_back("librashader.so");
     void *h = nullptr;
-    for (auto &c : cands) if ((h = dlopen(c.c_str(), RTLD_NOW | RTLD_LOCAL))) break;
-    if (!h) { libra.error = "librashader.so not found (build it with tools/build_librashader.sh)"; return false; }
-#define SYM(field, name) libra.field = reinterpret_cast<decltype(libra.field)>(dlsym(h, name))
+    for (auto &c : cands) if ((h = plat_dlopen(c.c_str()))) break;
+    if (!h) { libra.error = "librashader not found (build it with tools/build_librashader.sh)"; return false; }
+#define SYM(field, name) libra.field = reinterpret_cast<decltype(libra.field)>(plat_dlsym(h, name))
     SYM(abi_version, "libra_instance_abi_version");
     SYM(preset_create, "libra_preset_create");
     SYM(preset_free, "libra_preset_free");
@@ -524,7 +532,7 @@ void list_dir(const std::string &dir, bool files_only, std::vector<std::string> 
         else if (low.size() > 7 && low.compare(low.size() - 7, 7, ".slangp") == 0) files.push_back(n);
     }
     closedir(d);
-    auto key = [](const std::string &a) { return strcasestr(a.c_str(), "flat") ? "0" + a : "1" + a; };
+    auto key = [](const std::string &a) { return plat_strcasestr(a.c_str(), "flat") ? "0" + a : "1" + a; };
     std::sort(dirs.begin(), dirs.end(), [&](const std::string &a, const std::string &b) {
         return strcasecmp(key(a).c_str(), key(b).c_str()) < 0; });
     std::sort(files.begin(), files.end(), [](const std::string &a, const std::string &b) {
@@ -1048,6 +1056,13 @@ int present_open(const char *game_path, int scale, bool fullscreen)
     if (!win) { fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError()); return -1; }
     if (fullscreen) SDL_SetWindowFullscreen(win, SDL_WINDOW_FULLSCREEN_DESKTOP);   /* Wayland may ignore the flag */
     glctx = SDL_GL_CreateContext(win);
+#ifdef _WIN32
+    p_glGenFramebuffers = (PFNGLGENFRAMEBUFFERSPROC)SDL_GL_GetProcAddress("glGenFramebuffers");
+    p_glDeleteFramebuffers = (PFNGLDELETEFRAMEBUFFERSPROC)SDL_GL_GetProcAddress("glDeleteFramebuffers");
+    p_glBindFramebuffer = (PFNGLBINDFRAMEBUFFERPROC)SDL_GL_GetProcAddress("glBindFramebuffer");
+    p_glFramebufferTexture2D = (PFNGLFRAMEBUFFERTEXTURE2DPROC)SDL_GL_GetProcAddress("glFramebufferTexture2D");
+    p_glBlitFramebuffer = (PFNGLBLITFRAMEBUFFERPROC)SDL_GL_GetProcAddress("glBlitFramebuffer");
+#endif
     if (!glctx) { fprintf(stderr, "OpenGL 3.3: %s\n", SDL_GetError()); return -1; }
     SDL_GL_MakeCurrent(win, glctx);
     SDL_GL_SetSwapInterval(0);                    /* pacing comes from the emulation loop */
@@ -1165,7 +1180,7 @@ int present_frame(const uint32_t *fb, int w, int h)
     ImGui_ImplSDL2_NewFrame();
     ImGui::NewFrame();
     if (const char *t = getenv("NGL_SHADER_CHECK")) {   /* test: compile every bundled preset (or every Nth), then quit */
-        unsetenv("NGL_SHADER_CHECK");
+        plat_unsetenv("NGL_SHADER_CHECK");
         shader_check(atoi(t) > 0 ? atoi(t) : 1);
         menu_action = 1;
     }
@@ -1185,7 +1200,7 @@ int present_frame(const uint32_t *fb, int w, int h)
     SDL_GL_SwapWindow(win);
     frame_count++;
     if (const char *t = getenv("NGL_PRESENT_TEST_RESTART")) {   /* test: restart once at frame N */
-        if (frame_count == (size_t)atol(t)) { unsetenv("NGL_PRESENT_TEST_RESTART"); menu_action = 2; }
+        if (frame_count == (size_t)atol(t)) { plat_unsetenv("NGL_PRESENT_TEST_RESTART"); menu_action = 2; }
     }
     int a = menu_action;
     menu_action = 0;

@@ -17,16 +17,27 @@ Everything generated is derived from copyrighted code: it stays local.
 import argparse, os, re, subprocess, sys, struct, concurrent.futures as cf
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# source tree: build/cmake; installed (share/neogeo-launcher/tools next to bin/): ../../bin
-_INSTALLED_BIN = os.path.normpath(os.path.join(ROOT, '..', '..', 'bin'))
-BIN = os.environ.get('NGL_BIN_DIR') or (os.path.join(ROOT, 'build/cmake') if os.path.isdir(os.path.join(ROOT, 'build/cmake'))
-                                        else _INSTALLED_BIN)
-LAUNCHER = os.path.join(BIN, 'neogeo-launcher')
-RECOMP = os.path.join(BIN, 'm68krecomp')
+# Windows package: the .exe files, tools/ (this script), tcc/ (TinyCC) and the headers all in one folder.
+# Generated code is built there with TinyCC as a DLL that gets the launcher's addresses at load time
+# (-DNGL_HOST_TABLE, src/rt/ngl_host.h).
+WIN = os.name == 'nt'
+EXE = '.exe' if WIN else ''
+# programs: source tree build/cmake; Windows package ROOT; installed (share/neogeo-launcher/tools): ../../bin
+def _bin_dir():
+    if os.environ.get('NGL_BIN_DIR'): return os.environ['NGL_BIN_DIR']
+    for d in (os.path.join(ROOT, 'build/cmake'), ROOT, os.path.normpath(os.path.join(ROOT, '..', '..', 'bin'))):
+        if os.path.exists(os.path.join(d, 'neogeo-launcher' + EXE)): return d
+    return os.path.normpath(os.path.join(ROOT, '..', '..', 'bin'))
+BIN = _bin_dir()
+LAUNCHER = os.path.join(BIN, 'neogeo-launcher' + EXE)
+RECOMP = os.path.join(BIN, 'm68krecomp' + EXE)
 # ccache: do not recompile unchanged generated C files (same object files, just faster); NGL_NO_CCACHE=1
 # disables it
 import shutil as _sh
-CC = ['ccache', 'cc'] if _sh.which('ccache') and not os.environ.get('NGL_NO_CCACHE') else ['cc']
+if WIN:
+    CC = [os.path.join(ROOT, 'tcc', 'tcc.exe')]
+else:
+    CC = ['ccache', 'cc'] if _sh.which('ccache') and not os.environ.get('NGL_NO_CCACHE') else ['cc']
 try:                              # older translators do not know --xref
     HAS_XREF = b'--xref' in open(RECOMP, 'rb').read()
 except OSError:
@@ -94,6 +105,7 @@ def mem_jobs(srcs, jobs):
     try:
         avail = float(os.environ['NGL_MEM_GB']) * 1e9 if 'NGL_MEM_GB' in os.environ else \
             next(int(l.split()[1]) * 1024 for l in open('/proc/meminfo') if l.startswith('MemAvailable:'))
+        if WIN: return jobs        # TinyCC needs little memory
     except Exception:
         return jobs
     big = max((os.path.getsize(s) for s in srcs if os.path.exists(s)), default=1)
@@ -112,6 +124,18 @@ def build(work, mods, jobs):
         for i, m in enumerate(mods):
             f.write(f'  {{"{m["name"]}", 0x{m["base"]:06x}, 0x{m["size"]:x}, 0x{m["hash"]}u, m{i}_ng_recomp_table, &m{i}_ng_recomp_count}},\n')
         f.write('};\nconst int ngl_nmodules = %d;\n' % len(mods))
+        if WIN:   # host table and name lookup for the DLL (rt/ngl_host.h)
+            f.write('#include "ngl_host_impl.h"\n')
+            for i, m in enumerate(mods):   # code bytes exist for RAM modules only (m68krecomp --ram)
+                f.write(f'extern const uint32_t m{i}_ng_code_ranges[][2]; extern const size_t m{i}_ng_code_nranges;\n')
+                if 'ram' in m: f.write(f'extern const uint8_t m{i}_ng_code_bytes[];\n')
+            f.write('static const ngl_sym_t ngl_syms[] = {\n  {"ngl_modules", ngl_modules}, {"ngl_nmodules", &ngl_nmodules},\n')
+            for i, m in enumerate(mods):
+                f.write(f'  {{"m{i}_ng_code_ranges", m{i}_ng_code_ranges}}, {{"m{i}_ng_code_nranges", &m{i}_ng_code_nranges}},\n')
+                if 'ram' in m: f.write(f'  {{"m{i}_ng_code_bytes", m{i}_ng_code_bytes}},\n')
+            f.write('};\nNGL_EXPORT const void *ngl_lookup(const char *n)\n{\n'
+                    '    for (size_t i = 0; i < sizeof ngl_syms / sizeof ngl_syms[0]; i++)\n'
+                    '        if (!strcmp(ngl_syms[i].name, n)) return ngl_syms[i].addr;\n    return 0;\n}\n')
     srcs.append(os.path.join(gen, 'modules.c'))
     inc = ['-I', os.path.join(ROOT, 'src/rt'), '-I', os.path.join(ROOT, 'third_party/neogeorecomp/include'),
            '-I', os.path.join(ROOT, 'src')]
@@ -120,14 +144,15 @@ def build(work, mods, jobs):
     def cc(src):
         obj = src[:-2] + '.o'
         if os.path.exists(obj) and os.path.getmtime(obj) > max(os.path.getmtime(src), hdr_time): return obj
-        r = subprocess.run(CC + ['-O1', '-pipe', '-fPIC', '-w', '-c', src, '-o', obj] + inc, capture_output=True, text=True)
+        flags = ['-w', '-DNGL_HOST_TABLE'] if WIN else ['-O1', '-pipe', '-fPIC', '-w']
+        r = subprocess.run(CC + flags + ['-c', src, '-o', obj] + inc, capture_output=True, text=True)
         if r.returncode: raise SystemExit(f'Compilerfehler in {src}:\n{r.stderr[:2000]}')
         return obj
     jobs = mem_jobs(srcs, jobs)
     with cf.ThreadPoolExecutor(jobs) as ex: objs = list(ex.map(cc, srcs))
     lib = os.path.join(work, 'game.so')
     tmp = lib + '.new'               # replace atomically: a running launcher has game.so mapped
-    subprocess.run(['cc', '-shared', '-o', tmp] + objs, check=True)
+    subprocess.run((CC if WIN else ['cc']) + ['-shared', '-o', tmp] + objs, check=True)
     os.replace(tmp, lib)
     return lib
 
@@ -258,4 +283,16 @@ def main():
     print('Done:', lib)
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    finally:
+        # the launcher's lock (.running in the work folder): gone when the translator ends, also if the library
+        # that started it is no longer running
+        try:
+            did = subprocess.run([LAUNCHER, sys.argv[1], '--print-id'], capture_output=True, text=True).stdout.strip()
+            cache = os.environ.get('XDG_CACHE_HOME') or os.path.join(os.path.expanduser('~'), '.cache')
+            if did and '--work' not in sys.argv:
+                lock = os.path.join(cache, 'neogeo-launcher', 'recomp', did.splitlines()[-1], '.running')
+                if os.path.exists(lock): os.remove(lock)
+        except Exception:
+            pass

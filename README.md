@@ -1,30 +1,20 @@
 # Neo Geo Launcher
 
-A native Linux launcher for Neo Geo games (Neo Geo CD and AES/MVS cartridges) built on **static
-recompilation**: each game's 68000 program is translated ahead of time into C, compiled into a native
-library and run directly on your CPU. It comes with a gamepad-driven library, CRT shaders, save states and
+Play Neo Geo games – Neo Geo CD discs and AES/MVS cartridges – on Linux and Windows as **native code**. The
+launcher translates each game's 68000 program into C once, compiles it and from then on runs it directly on
+your CPU (static recompilation). Around that it offers a gamepad-driven library, CRT shaders, save states and
 remappable controls for two players.
 
-**No game data is included.** The repository contains no game code, no BIOS and no data derived from ROMs.
-Program code, graphics, samples and music are read at run time from your own disc images and cartridge
-sets, and everything generated from them (translated code, caches) stays on your machine.
+**No game data is included.** There is no game code, no BIOS and nothing derived from ROMs in this project.
+Programs, graphics and sound are read at run time from your own disc images and cartridge sets, and
+everything generated from them (translated code, caches) stays on your computer.
 
-Download the AppImage from the [releases](../../releases), make it executable and start it; add your ROM
-folders in the library's settings.
-
-**Requirements:** 64-bit x86 Linux (glibc 2.34 or newer) with OpenGL 3.3. The background translation needs
-Python 3 and a C compiler; without them games still run, in the built-in interpreter. `ccache` is optional
-and speeds up translating a game again.
-
-| Distribution | Translation tools | FUSE, only if the AppImage does not start |
-|---|---|---|
-| Fedora | `sudo dnf install python3 gcc` | `sudo dnf install fuse-libs` |
-| Debian / Ubuntu | `sudo apt install python3 gcc libc6-dev` | `sudo apt install libfuse2` (Ubuntu 24.04: `libfuse2t64`) |
-| Arch | `sudo pacman -S --needed python gcc` | `sudo pacman -S --needed fuse2` |
+![Library](docs/screenshots/library.png)
 
 ## Features
 
-- **Native game code** – translated once in the background, then the game runs as compiled code; no BIOS needed
+- **Native game code** – each game is translated once in the background and then runs as compiled code; no
+  BIOS file needed
 - **Neo Geo CD and cartridges** – CHD/CUE disc images and MAME/FBNeo ZIP sets
 - **Library** – gamepad-driven, with filters (favourites, recently played, CD, AES/MVS), play time per game
 - **CRT shaders** – RetroArch slang presets through librashader, crt-guest-advanced and crt-royale bundled,
@@ -34,26 +24,81 @@ and speeds up translating a game again.
   for tear-free play on any monitor
 - **Two players** – remappable keys and gamepad buttons, button combinations (A+B, C+D, …)
 - **Per-game settings** – region (Japan/USA/Europe) and the game's own soft DIP switches
-- **AppImage** – one file, runs on current Linux distributions
 
-![Library](docs/screenshots/library.png)
 ![In-game menu](docs/screenshots/ingame-menu.png)
 ![Display settings](docs/screenshots/display-menu.png)
 
-## How this differs from an emulator
+## Installation
 
-An emulator imitates the console's CPU while you play, reading the game's machine code one instruction at
-a time. This launcher translates the game program of your copy into C once, compiles it and then runs it
-directly on your CPU:
+Download the latest version from the [releases](../../releases). On first start, add your ROM folders in the
+library's settings (*Start → Settings → Add folder*).
 
-- **Translated, not interpreted.** The first start of a game translates it in the background; from then on
-  it runs as native code. Until the translation is ready, the game plays in the built-in interpreter.
-- **Exact.** The translated code behaves exactly like the original, down to every frame.
-- **No BIOS.** The console's system functions (loading, CD audio, memory card, settings) are built in, so
-  no BIOS file is needed.
+### Windows
 
-The video and sound hardware around the CPU (sprites, YM2610 sound chip, the game's own sound program, CD
-audio) is still reproduced in software.
+Windows 10 or 11, 64-bit, with a graphics driver for OpenGL 3.3.
+
+1. Unpack `NeoGeoLauncher-<version>-windows-x64.zip` to a folder of your choice, e.g. `C:\Games\NeoGeoLauncher`.
+2. Start `neogeo-launcher.exe`. Windows SmartScreen may warn about an unknown publisher: choose *More info →
+   Run anyway*.
+
+Nothing else is needed: Python and the C compiler for the translation come with the package. The launcher
+installs nothing and writes only into its own folder – settings, save states and translated games are kept
+in `user\`. To remove it, delete the folder.
+
+### Linux
+
+64-bit x86 Linux (glibc 2.34 or newer) with OpenGL 3.3.
+
+1. Make the AppImage executable: `chmod +x NeoGeoLauncher-<version>-x86_64.AppImage`
+2. Start it.
+
+The translation uses the system's Python 3 and C compiler. Install them once (`ccache` is optional and speeds
+up translating a game again):
+
+| Distribution | Translation tools | FUSE, only if the AppImage does not start |
+|---|---|---|
+| Fedora | `sudo dnf install python3 gcc` | `sudo dnf install fuse-libs` |
+| Debian / Ubuntu | `sudo apt install python3 gcc libc6-dev` | `sudo apt install libfuse2` (Ubuntu 24.04: `libfuse2t64`) |
+| Arch | `sudo pacman -S --needed python gcc` | `sudo pacman -S --needed fuse2` |
+
+Settings are kept in `~/.config/neogeo-launcher`, save states in `~/.local/share/neogeo-launcher`, translated
+games in `~/.cache/neogeo-launcher`.
+
+## How a game becomes native
+
+Every game is translated **once**; nothing has to be done by hand:
+
+1. **First start:** the game plays right away in the built-in interpreter. At the same time the translation
+   starts in the background; it takes about a minute on Windows and a few minutes on Linux.
+2. **Every later start:** the game runs as native code. The library shows its status: *native*,
+   *translating* or *interpreter*.
+3. **While you play:** if the game reaches code the translation did not know yet (for example a routine first
+   used in a later level), that part runs in the interpreter for the moment; the launcher remembers it and
+   adds it to the translation after the session.
+
+*Translate all games* in the main menu translates the whole library in advance, one game after the other.
+A game's options offer *Retranslate* and *Play in interpreter*.
+
+## Interpreter, static recompilation and emulators
+
+All three run the same game program written for the Neo Geo's 68000 CPU; they differ in when and how that
+program is turned into something your computer can execute:
+
+- **Emulator.** An emulator imitates the whole console while you play. Its CPU core reads the game's machine
+  code one instruction at a time, works out what the instruction means and carries it out – again and again,
+  millions of times per second, for as long as you play.
+- **Interpreter (in this launcher).** The built-in interpreter works the same way as an emulator's CPU core.
+  The launcher uses it only as a stand-in: until a game is translated, for code the translation does not
+  cover yet, and as the reference the translation is checked against.
+- **Static recompilation (this launcher).** The game program is translated *before* it runs: once, ahead of
+  time, into C, which a C compiler turns into a native library for your CPU. When you play, there is no
+  reading and decoding of 68000 instructions any more – the game is ordinary compiled code. The translation
+  behaves exactly like the original, down to every frame.
+
+What the launcher still reproduces in software is the hardware the game program talks to: the video chip
+with its sprites, the YM2610 sound chip, the Z80 running the game's own sound program, and CD audio. The
+console's system functions (loading, CD audio, memory card, settings) are built in, so no BIOS file is
+needed.
 
 ## License
 
@@ -69,7 +114,10 @@ Third-party components keep their own licences:
 - [libchdr](https://github.com/rtissera/libchdr) (CHD reader) – BSD-3-Clause
 - [Dear ImGui](https://github.com/ocornut/imgui) – MIT
 - [librashader](https://github.com/SnowflakePowered/librashader) (loaded at run time) – MPL-2.0
+- [SDL](https://github.com/libsdl-org/SDL) (window, input, sound) – zlib
 - [Press Start 2P](https://github.com/google/fonts/tree/main/ofl/pressstart2p) (menu font) – SIL OFL 1.1
 - MAME (cartridge protection algorithms, load layouts, game metadata) – BSD-3-Clause
 - Shader presets and passes from [libretro/slang-shaders](https://github.com/libretro/slang-shaders) and
   others – separate files under their authors' licences, listed in `third_party/shaders/LICENSES.md`
+- Windows package only: [Python](https://www.python.org) embeddable package – PSF License;
+  [TinyCC](https://repo.or.cz/tinycc.git) – LGPL-2.1 (all licence texts in the package's `licenses\` folder)

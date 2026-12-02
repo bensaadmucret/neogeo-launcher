@@ -38,15 +38,18 @@
 #include "m68k.h"
 #include "recomp_rt.h"
 #include "input.h"
+#include "platform.h"
 
 #define NGL_EXIT_QUIT_ALL 10   /* exit status: the library (gui.cpp) quits as well */
+#define SDL_MAIN_HANDLED       /* our own main() on Windows too (no SDL2main) */
 #include <SDL.h>
 #include <math.h>
 #include <time.h>
 #include <unistd.h>
 #include <sys/stat.h>
-#include <libgen.h>
+#ifndef _WIN32
 #include <sys/wait.h>
+#endif
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
@@ -107,44 +110,74 @@ static void parse_press(const char *s)
 }
 
 /* ---------- background recompilation ------------------------------------
- * Starts tools/recomp_ngcd.py (source tree: ../../tools, installed: ../share/neogeo-launcher/tools) as a
- * separate process. The result is
- * used automatically on the next start. A lock file prevents double starts. */
+ * Starts tools/recomp_ngcd.py as a separate process; the result is used automatically on the next start.
+ * Script: source tree ../../tools, installed ../share/neogeo-launcher/tools, Windows package tools/ next to the
+ * .exe. Python: python3 from the system, on Windows the bundled python/python.exe. A lock file prevents double
+ * starts (removed by the script, and on Linux also by the helper process). */
+static void mkdirs(const char *path)
+{
+    char d[1100];
+    snprintf(d, sizeof d, "%s", path);
+    for (char *p = d + 1; *p; p++)
+        if (*p == '/' && p[-1] != ':') { *p = 0; plat_mkdir(d); *p = '/'; }
+    plat_mkdir(d);
+}
+
+/* argv of the translator for disc (learn: incremental); buf holds the strings. NULL if not installed. */
+const char **ngl_translator_argv(const char *disc, bool learn, char buf[2][1100], const char *argv[8])
+{
+    const char *ed = plat_exe_dir();
+    const char *cand[] = { "%s/../../tools/recomp_ngcd.py", "%s/../share/neogeo-launcher/tools/recomp_ngcd.py",
+                           "%s/tools/recomp_ngcd.py" };
+    buf[1][0] = 0;
+    for (int i = 0; i < 3 && !buf[1][0]; i++) {
+        snprintf(buf[1], 1100, cand[i], ed);
+        FILE *f = fopen(buf[1], "r");
+        if (f) fclose(f); else buf[1][0] = 0;
+    }
+    if (!buf[1][0]) return NULL;
+#ifdef _WIN32
+    snprintf(buf[0], 1100, "%s/python/python.exe", ed);
+#else
+    snprintf(buf[0], 1100, "python3");
+#endif
+    int n = 0;
+    argv[n++] = buf[0]; argv[n++] = "-I"; argv[n++] = buf[1]; argv[n++] = disc;
+    if (learn) argv[n++] = "--learn";
+    argv[n] = NULL;
+    return argv;
+}
+
 static void start_background_recomp(const char *disc, const char *lib_path, bool learn)
 {
-    char exe[1024], tools[1100], lock[1100], dir[1024], logp[1100];
-    ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
-    if (n <= 0) return;
-    exe[n] = 0;
-    const char *ed = dirname(exe);
-    snprintf(tools, sizeof tools, "%s/../../tools/recomp_ngcd.py", ed);
-    if (access(tools, R_OK)) snprintf(tools, sizeof tools, "%s/../share/neogeo-launcher/tools/recomp_ngcd.py", ed);
-    if (access(tools, R_OK)) return;
+    char lock[1100], dir[1024], logp[1100], buf[2][1100];
+    const char *argv[8];
+    if (!ngl_translator_argv(disc, learn, buf, argv)) return;
     snprintf(dir, sizeof dir, "%s", lib_path);
     char *slash = strrchr(dir, '/');
     if (!slash) return;
     *slash = 0;
-    char mk[1100];
-    snprintf(mk, sizeof mk, "mkdir -p '%s'", dir);
-    if (system(mk) != 0) return;
+    mkdirs(dir);
     snprintf(lock, sizeof lock, "%s/.running", dir);
     if (!access(lock, F_OK)) { port_log("recompilation already running\n"); return; }
     FILE *lf = fopen(lock, "w"); if (lf) fclose(lf);
     snprintf(logp, sizeof logp, "%s/recomp.log", dir);
+#ifdef _WIN32
+    plat_proc *p = plat_spawn(argv, logp, PLAT_DETACH | PLAT_NO_WINDOW);   /* keeps running after the game */
+    if (!p) { remove(lock); return; }
+    plat_free(p);
+#else
     pid_t pid = fork();
     if (pid == 0) {
         setsid();
         if (!freopen(logp, "w", stdout) || !freopen(logp, "a", stderr)) _exit(1);
         pid_t c = fork();
-        if (c == 0) {
-            if (learn) execlp("python3", "python3", "-I", tools, disc, "--learn", (char *)NULL);
-            else execlp("python3", "python3", "-I", tools, disc, (char *)NULL);
-            _exit(127);
-        }
+        if (c == 0) { execvp(argv[0], (char *const *)argv); _exit(127); }
         int st; waitpid(c, &st, 0);
         remove(lock);
         _exit(0);
     }
+#endif
     port_log("%s started in the background (log: %s)\n", learn ? "Incremental translation" : "Recompilation", logp);
 }
 
@@ -273,9 +306,7 @@ static void wait_until(double t)
         double d = t - now_ms();
         if (d <= 0) return;
         if (d > 1.0) {                            /* sleep most of it, spin the last fraction of a millisecond */
-            double s = d - 0.5;
-            struct timespec ts = { (time_t)(s / 1000), (long)(fmod(s, 1000.0) * 1e6) };
-            nanosleep(&ts, NULL);
+            plat_sleep_us((long)((d - 0.5) * 1000));
         }
     }
 }
@@ -325,6 +356,8 @@ bool present_set_vsync(bool on);      /* true if vsync is active */
 
 int main(int argc, char **argv)
 {
+    plat_init();
+    SDL_SetMainReady();
     if (argc == 1 || (argc == 2 && !strcmp(argv[1], "--gui"))) return gui_main(argv[0]);
     if (argc == 2 && !strcmp(argv[1], "--version")) { printf("Neo Geo Launcher %s\n", NGL_VERSION); return 0; }
     bool fullscreen = false;
@@ -757,8 +790,18 @@ int main(int argc, char **argv)
     if (restart) {                                /* restart the game with the same arguments (new settings apply) */
         if (adev) SDL_CloseAudioDevice(adev);
         SDL_Quit();
+#ifdef _WIN32
+        /* no exec on Windows: start the new instance and wait for it, so the library still waits for this
+           process and gets its exit status */
+        argv[0] = (char *)plat_exe_path();
+        plat_proc *p = plat_spawn((const char *const *)argv, NULL, 0);
+        int code = 1;
+        if (p) { plat_wait(p, &code); plat_free(p); }
+        return code;
+#else
         execv("/proc/self/exe", argv);
         return 1;
+#endif
     }
     SDL_Quit();
     if (learn_dir && recomp_learned_new() > 0 && recomp_lib == auto_lib) {

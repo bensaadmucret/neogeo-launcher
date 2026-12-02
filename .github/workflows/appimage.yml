@@ -1,6 +1,7 @@
-# Builds the AppImage on an older Ubuntu (glibc 2.35), so it runs on most current distributions.
-# Manual runs upload it as a workflow artifact; tags "v*" also attach it to a GitHub release.
-name: AppImage
+# Release builds: the Linux AppImage on an older Ubuntu (glibc 2.35, runs on most current distributions) and the
+# portable Windows package (MinGW cross build). Manual runs upload them as workflow artifacts; tags "v*" also
+# attach them to a GitHub release.
+name: Release
 
 on:
   workflow_dispatch:
@@ -50,3 +51,46 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: build/NeoGeoLauncher-*-x86_64.AppImage
+
+  windows:
+    # portable Windows package, cross-built with MinGW (tools/build_windows.sh)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake g++ pkg-config mingw-w64 git curl python3
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+
+      - name: SDL2 for MinGW
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/sdl2.tgz" \
+            https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-devel-2.32.10-mingw.tar.gz
+          tar -xzf "$RUNNER_TEMP/sdl2.tgz" -C "$RUNNER_TEMP"
+          SDL="$RUNNER_TEMP/SDL2-2.32.10/x86_64-w64-mingw32"
+          sed -i "s|^prefix=.*|prefix=$SDL|" "$SDL/lib/pkgconfig/sdl2.pc"
+          echo "NGL_MINGW_ROOT=$SDL" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_LIBDIR=$SDL/lib/pkgconfig" >> "$GITHUB_ENV"
+
+      - name: Build package
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = tag ] && [ "${GITHUB_REF_NAME}" != "v$(head -n1 VERSION)" ]; then
+            echo "tag ${GITHUB_REF_NAME} does not match VERSION $(head -n1 VERSION)" >&2; exit 1
+          fi
+          tools/build_windows.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NeoGeoLauncher-Windows
+          path: build/NeoGeoLauncher-*-windows-x64.zip
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/NeoGeoLauncher-*-windows-x64.zip

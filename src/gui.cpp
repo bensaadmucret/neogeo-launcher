@@ -32,18 +32,18 @@
 #include <vector>
 
 #include <dirent.h>
-#include <fcntl.h>
-#include <libgen.h>
 #include <signal.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <sys/types.h>
-#include <sys/wait.h>
 #include <unistd.h>
+#include "platform.h"
 
 extern "C" {
 const char *cart_title(const char *set, const char **year, const char **maker);
 bool cart_probe(const char *zip_path);
 int gui_main(const char *argv0);
+const char **ngl_translator_argv(const char *disc, bool learn, char buf[2][1100], const char *argv[8]);   /* main.c */
 }
 
 namespace {
@@ -55,7 +55,6 @@ bool exists(const std::string &p) { return ngl::file_exists(p); }
 void mkdirs(const std::string &p) { ngl::make_dirs(p); }
 
 std::string g_exe;     /* this binary */
-std::string g_tools;   /* tools/recomp_ngcd.py next to the build */
 
 /* ---------- settings (settings.h) ------------------------------------------- */
 ngl::Settings g_cfg;
@@ -155,7 +154,7 @@ void save_idcache()
     if (!f) return;
     for (auto &kv : g_idcache) fprintf(f, "%s\t%s\n", kv.first.c_str(), kv.second.c_str());
     fclose(f);
-    rename(tmp.c_str(), p.c_str());
+    plat_rename(tmp.c_str(), p.c_str());
 }
 
 void rescan()
@@ -197,25 +196,11 @@ std::atomic<int> g_id_todo{0};
 
 std::string run_print_id(const std::string &path)
 {
-    int fd[2];
-    if (pipe(fd)) return "";
-    pid_t pid = fork();
-    if (pid == 0) {
-        dup2(fd[1], 1);
-        int nul = open("/dev/null", O_WRONLY);
-        if (nul >= 0) dup2(nul, 2);
-        close(fd[0]); close(fd[1]);
-        execl(g_exe.c_str(), g_exe.c_str(), path.c_str(), "--print-id", (char *)nullptr);
-        _exit(127);
-    }
-    close(fd[1]);
-    std::string out;
-    char buf[256];
-    ssize_t n;
-    while ((n = read(fd[0], buf, sizeof buf)) > 0) out.append(buf, (size_t)n);
-    close(fd[0]);
-    int st;
-    waitpid(pid, &st, 0);
+    const char *argv[] = { g_exe.c_str(), path.c_str(), "--print-id", nullptr };
+    char *c = plat_capture(argv);
+    if (!c) return "";
+    std::string out = c;
+    free(c);
     while (!out.empty() && isspace((unsigned char)out.back())) out.pop_back();
     size_t nl = out.rfind('\n');                 /* the id is the last line (logs may precede it) */
     if (nl != std::string::npos) out = out.substr(nl + 1);
@@ -260,7 +245,7 @@ std::string game_cache(const Game &g) { return cache_dir() + "/recomp/" + g.id; 
 
 /* ---------- translation queue --------------------------------------------- */
 std::deque<std::string> g_queue;   /* paths */
-pid_t g_job_pid = 0;
+plat_proc *g_job = nullptr;          /* the running translation */
 std::string g_job_path, g_job_lock;
 
 bool any_running_lock()
@@ -270,18 +255,15 @@ bool any_running_lock()
     return false;
 }
 
-long mem_total_gb()
-{
-    FILE *f = fopen("/proc/meminfo", "r");
-    long kb = 0;
-    if (f) { if (fscanf(f, "MemTotal: %ld kB", &kb) != 1) kb = 0; fclose(f); }
-    return kb / (1024 * 1024);
-}
+long mem_total_gb() { return (long)(plat_mem_total() >> 30); }
 
 void start_job(const Game &g)
 {
     std::string dir = game_cache(g);
     mkdirs(dir);
+    char buf[2][1100];
+    const char *targv[8];
+    if (!ngl_translator_argv(g.path.c_str(), false, buf, targv)) return;
     g_job_lock = dir + "/.running";
     FILE *lf = fopen(g_job_lock.c_str(), "w");
     if (lf) fclose(lf);
@@ -290,45 +272,31 @@ void start_job(const Game &g)
     std::string limit_s = "MemoryMax=" + std::to_string(limit) + "G";
     char memgb[32];
     snprintf(memgb, sizeof memgb, "%.1f", limit * 0.85);
-    bool have_systemd = system("command -v systemd-run >/dev/null 2>&1") == 0;
-    pid_t pid = fork();
-    if (pid == 0) {
-        /* helper: own session (survives the frontend), waits for the translator and removes the lock;
-         * it ignores SIGTERM so that "Cancel" (signal to the process group) only stops the translator */
-        setsid();
-        int fd = open(logp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
-        if (fd >= 0) { dup2(fd, 1); dup2(fd, 2); }
-        setenv("NGL_MEM_GB", memgb, 1);
-        signal(SIGTERM, SIG_IGN);
-        pid_t c = fork();
-        if (c == 0) {
-            signal(SIGTERM, SIG_DFL);
-            if (have_systemd)
-                execlp("systemd-run", "systemd-run", "--user", "--scope", "--quiet", "-p", limit_s.c_str(),
-                       "python3", "-I", g_tools.c_str(), g.path.c_str(), (char *)nullptr);
-            execlp("python3", "python3", "-I", g_tools.c_str(), g.path.c_str(), (char *)nullptr);
-            _exit(127);
-        }
-        int st;
-        waitpid(c, &st, 0);
-        remove(g_job_lock.c_str());
-        _exit(0);
-    }
-    g_job_pid = pid;
+    plat_setenv("NGL_MEM_GB", memgb);          /* inherited: the translator sizes its parallel compiles */
+    std::vector<const char *> argv;
+#ifndef _WIN32
+    /* under a memory limit if systemd is there (generated C files need a lot of memory for gcc) */
+    if (system("command -v systemd-run >/dev/null 2>&1") == 0)
+        for (const char *a : { "systemd-run", "--user", "--scope", "--quiet", "-p" }) argv.push_back(a);
+    if (!argv.empty()) argv.push_back(limit_s.c_str());
+#endif
+    for (int i = 0; targv[i]; i++) argv.push_back(targv[i]);
+    argv.push_back(nullptr);
+    /* own session / job: survives the library, and "Cancel" stops the translator with everything it started */
+    g_job = plat_spawn(argv.data(), logp.c_str(), PLAT_DETACH | PLAT_NO_WINDOW);
+    if (!g_job) { remove(g_job_lock.c_str()); return; }
     g_job_path = g.path;
 }
 
 void poll_jobs()
 {
-    if (g_job_pid) {
-        int st;
-        if (waitpid(g_job_pid, &st, WNOHANG) == g_job_pid) {
-            remove(g_job_lock.c_str());
-            g_job_pid = 0;
-            g_job_path.clear();
-        }
+    if (g_job && plat_poll(g_job, nullptr)) {
+        remove(g_job_lock.c_str());
+        plat_free(g_job);
+        g_job = nullptr;
+        g_job_path.clear();
     }
-    if (g_job_pid || g_queue.empty() || any_running_lock()) return;
+    if (g_job || g_queue.empty() || any_running_lock()) return;
     std::string p = g_queue.front();
     std::lock_guard<std::mutex> lk(g_mx);
     for (auto &g : g_games)
@@ -343,8 +311,7 @@ void poll_jobs()
 
 void cancel_job()
 {
-    if (!g_job_pid) return;
-    kill(-g_job_pid, SIGTERM);
+    if (g_job) plat_stop(g_job);
 }
 
 void enqueue(const std::string &path)
@@ -380,15 +347,13 @@ struct DipInfo { bool loaded = false; std::string name; std::vector<DipOpt> opts
 DipInfo read_dips(const Game &g, int region)
 {
     DipInfo di;
-    std::string cmd = "'" + g_exe + "' '";
-    for (char c : g.path) { if (c == '\'') cmd += "'\\''"; else cmd += c; }
     static const char *rn[] = { "jp", "us", "eu" };
-    cmd += std::string("' --print-dips --region ") + rn[region] + " 2>/dev/null";
-    FILE *p = popen(cmd.c_str(), "r");
-    if (!p) return di;
-    char line[1024];
-    while (fgets(line, sizeof line, p)) {
-        line[strcspn(line, "\r\n")] = 0;
+    const char *argv[] = { g_exe.c_str(), g.path.c_str(), "--print-dips", "--region", rn[region], nullptr };
+    char *out = plat_capture(argv);
+    if (!out) return di;
+    char *save = nullptr;
+    for (char *line = strtok_r(out, "\n", &save); line; line = strtok_r(nullptr, "\n", &save)) {
+        line[strcspn(line, "\r")] = 0;
         if (!strncmp(line, "NAME ", 5)) di.name = line + 5;
         else if (!strncmp(line, "COUNT ", 6)) {
             DipCount c; int n = 0;
@@ -408,28 +373,23 @@ DipInfo read_dips(const Game &g, int region)
             di.opts.push_back(o);
         }
     }
-    pclose(p);
+    free(out);
     di.loaded = true;
     return di;
 }
 
 /* ---------- playing -------------------------------------------------------- */
-pid_t g_game_pid = 0;
+plat_proc *g_game = nullptr;
 
 void launch(const Game &g, bool interpreter)
 {
-    pid_t pid = fork();
-    if (pid == 0) {
-        std::vector<std::string> args = { g_exe, g.path, "--scale", std::to_string(g_cfg.scale) };
-        if (g_cfg.fullscreen) args.push_back("--fullscreen");
-        if (interpreter) args.push_back("--interpreter");
-        std::vector<char *> av;
-        for (auto &a : args) av.push_back(const_cast<char *>(a.c_str()));
-        av.push_back(nullptr);
-        execv(g_exe.c_str(), av.data());
-        _exit(127);
-    }
-    g_game_pid = pid;
+    std::vector<std::string> args = { g_exe, g.path, "--scale", std::to_string(g_cfg.scale) };
+    if (g_cfg.fullscreen) args.push_back("--fullscreen");
+    if (interpreter) args.push_back("--interpreter");
+    std::vector<const char *> av;
+    for (auto &a : args) av.push_back(a.c_str());
+    av.push_back(nullptr);
+    g_game = plat_spawn(av.data(), nullptr, 0);
 }
 
 /* ---------- UI (neoui.h): gamepad/keyboard only, Neo Geo look ---------------------------------------
@@ -514,6 +474,21 @@ std::string fit_title(const std::string &path) { return upper(game_copy(path).ti
 void folder_browser(const std::string &dir, std::function<void(const std::string &)> chosen)
 {
     auto subs = std::make_shared<std::vector<std::string>>();
+#ifdef _WIN32
+    if (dir.empty()) {                         /* Windows: "" = the list of drives */
+        char drives[32];
+        plat_drives(drives);
+        ui.push("SELECT DRIVE", [drives, chosen]() {
+            std::vector<Row> rows;
+            for (const char *c = drives; *c; c++) {
+                std::string root = std::string(1, *c) + ":/";
+                rows.push_back(neoui::page_row(root, [root, chosen]() { folder_browser(root, chosen); }, root));
+            }
+            return rows;
+        }, nullptr, "A:OPEN  B:BACK", []() { return std::string(); });
+        return;
+    }
+#endif
     if (DIR *d = opendir(dir.c_str())) {
         while (dirent *e = readdir(d)) {
             if (e->d_name[0] == '.') continue;
@@ -526,13 +501,16 @@ void folder_browser(const std::string &dir, std::function<void(const std::string
     ui.push("SELECT FOLDER", [dir, subs, chosen]() {
         std::vector<Row> rows;
         rows.push_back(neoui::action("USE THIS FOLDER", [dir, chosen]() { chosen(dir); }, dir));
-        if (dir != "/") {
-            std::string up = dir.substr(0, dir.rfind('/'));
-            if (up.empty()) up = "/";
-            rows.push_back(neoui::action(".. (PARENT FOLDER)", [up, chosen]() { ui.pop(); folder_browser(up, chosen); }, up));
+        bool root = dir == "/" || (dir.size() == 3 && dir[1] == ':');   /* "/" or "C:/" */
+        if (!root || dir != "/") {
+            std::string d = dir.size() > 1 && dir.back() == '/' ? dir.substr(0, dir.size() - 1) : dir;
+            std::string up = root ? std::string() : d.substr(0, d.rfind('/'));   /* "" = drive list (Windows) */
+            if (!root && (up.empty() || up.back() == ':')) up += "/";
+            rows.push_back(neoui::action(".. (PARENT FOLDER)", [up, chosen]() { ui.pop(); folder_browser(up, chosen); },
+                                         up.empty() ? "DRIVES" : up));
         }
         for (auto &s : *subs) {
-            std::string sub = dir == "/" ? "/" + s : dir + "/" + s;
+            std::string sub = dir.back() == '/' ? dir + s : dir + "/" + s;
             rows.push_back(neoui::page_row(upper(s) + "/", [sub, chosen]() { folder_browser(sub, chosen); }, sub));
         }
         return rows;
@@ -681,7 +659,11 @@ std::string last_played_text(long long t)
     if (t <= 0) return "NEVER";
     time_t tt = (time_t)t;
     struct tm lt;
+#ifdef _WIN32
+    localtime_s(&lt, &tt);
+#else
     localtime_r(&tt, &lt);
+#endif
     char b[32];
     strftime(b, sizeof b, "%Y-%m-%d %H:%M", &lt);
     return b;
@@ -815,7 +797,7 @@ std::string status_line()
     }
     std::string s = std::to_string(total) + " GAMES  " + std::to_string(native) + " NATIVE";
     if (g_id_todo > 0) s += "  CHECKING " + std::to_string((int)g_id_todo);
-    if (g_job_pid) {
+    if (g_job) {
         s += "  TRANSLATING " + stem_of(g_job_path);
         if (!g_queue.empty()) s += " +" + std::to_string(g_queue.size());
     }
@@ -849,16 +831,11 @@ void play(const std::string &path, bool interpreter)
 
 int gui_main(const char *argv0)
 {
-    char exe[4096];
-    ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
-    if (n > 0) { exe[n] = 0; g_exe = exe; } else g_exe = argv0;
-    {
-        std::string tmp = g_exe;
-        std::string ed = dirname(&tmp[0]);
-        g_tools = ed + "/../../tools/recomp_ngcd.py";                                  /* source tree */
-        if (access(g_tools.c_str(), R_OK)) g_tools = ed + "/../share/neogeo-launcher/tools/recomp_ngcd.py";   /* installed */
-    }
+    (void)argv0;
+    g_exe = plat_exe_path();
+#ifndef _WIN32
     signal(SIGPIPE, SIG_IGN);
+#endif
     load_settings();
     load_idcache();
     rescan(); refresh_meta();
@@ -884,10 +861,7 @@ int gui_main(const char *argv0)
     ImGui::CreateContext();
     ImGuiIO &io = ImGui::GetIO();
     io.IniFilename = nullptr;
-    {
-        std::string tmp = g_exe;
-        neoui::load_font(dirname(&tmp[0]));
-    }
+    neoui::load_font(plat_exe_dir());
     ImGui_ImplSDL2_InitForSDLRenderer(win, ren);
     ImGui_ImplSDLRenderer2_Init(ren);
 
@@ -928,14 +902,15 @@ int gui_main(const char *argv0)
             } else if (e.type == SDL_CONTROLLERDEVICEREMOVED) {
                 SDL_GameController *c = SDL_GameControllerFromInstanceID(e.cdevice.which);
                 if (c) { g_pads.erase(std::remove(g_pads.begin(), g_pads.end(), c), g_pads.end()); SDL_GameControllerClose(c); }
-            } else if (!g_game_pid) ui.key_event(&e);
+            } else if (!g_game) ui.key_event(&e);
         }
         if (g_quit) done = true;
-        if (g_game_pid) {                         /* a game is running: wait for it */
-            int st;
-            if (waitpid(g_game_pid, &st, WNOHANG) == g_game_pid) {
-                g_game_pid = 0;
-                if (WIFEXITED(st) && WEXITSTATUS(st) == 10) { g_quit = true; continue; }   /* QUIT LAUNCHER in the game (main.c) */
+        if (g_game) {                             /* a game is running: wait for it */
+            int code = 0;
+            if (plat_poll(g_game, &code)) {
+                plat_free(g_game);
+                g_game = nullptr;
+                if (code == 10) { g_quit = true; continue; }   /* QUIT LAUNCHER in the game (main.c) */
                 load_settings();                  /* the in-game menu may have changed them */
                 refresh_meta();                   /* play time, last start */
                 SDL_SetWindowFullscreen(g_win, g_cfg.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);

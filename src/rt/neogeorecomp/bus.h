@@ -10,16 +10,27 @@
 extern "C" {
 #endif
 
+#ifdef NGL_HOST_TABLE             /* Windows game library: addresses from the launcher (ngl_host.h) */
+extern uint8_t **ngl_p_ram, *ngl_p_code_page;
+extern int *ngl_p_verify, *ngl_p_cart;
+#define ngl_ram       (*ngl_p_ram)
+#define ngl_code_page (ngl_p_code_page)
+#define ngl_verify    (*ngl_p_verify)
+#define ngl_cart      (*ngl_p_cart)
+#else
 extern uint8_t *ngl_ram;          /* 2 MiB 68k RAM of the NGCD */
+#endif
 uint8_t  bus_read8(uint32_t a);
 uint16_t bus_read16(uint32_t a);
 void     bus_write8(uint32_t a, uint8_t v);
 void     bus_write16(uint32_t a, uint16_t v);
 void     ngl_code_write(uint32_t a);   /* report a write to translated code */
+#ifndef NGL_HOST_TABLE
 extern uint8_t ngl_code_page[32];      /* 64 KiB pages with active translated code */
 extern int ngl_verify;                 /* verify mode: log writes */
 extern int ngl_cart;                   /* cartridge: $0-$FFFFF P-ROM (write-protected), $100000-$1FFFFF 64 KiB
                                           mirrored */
+#endif
 static inline uint32_t ngl_mirror(uint32_t a) { return (ngl_cart && a >= 0x110000) ? (0x100000 | (a & 0xFFFF)) : a; }
 void ngl_verify_write(uint32_t a, int size, uint32_t v);
 void ngl_verify_io(void);

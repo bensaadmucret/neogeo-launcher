@@ -1,5 +1,6 @@
 /* Launcher settings (see settings.h). Plain "key=value" files, written atomically. */
 #include "settings.h"
+#include "platform.h"
 
 #include <SDL.h>
 
@@ -9,7 +10,6 @@
 #include <cstring>
 #include <climits>
 #include <sys/stat.h>
-#include <unistd.h>
 
 extern "C" void ngl_input_defaults(NglInputMap *m)
 {
@@ -67,9 +67,9 @@ void make_dirs(const std::string &p)
     std::string cur;
     for (size_t i = 0; i < p.size(); i++) {
         cur += p[i];
-        if (p[i] == '/' && cur.size() > 1) mkdir(cur.c_str(), 0755);
+        if (p[i] == '/' && cur.size() > 1 && cur[cur.size() - 2] != ':') plat_mkdir(cur.c_str());   /* not "C:/" */
     }
-    mkdir(p.c_str(), 0755);
+    plat_mkdir(p.c_str());
 }
 std::string file_stem(const std::string &p)
 {
@@ -79,15 +79,7 @@ std::string file_stem(const std::string &p)
     return d == std::string::npos ? b : b.substr(0, d);
 }
 
-std::string exe_dir()
-{
-    char exe[4096];
-    ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
-    if (n <= 0) return ".";
-    exe[n] = 0;
-    std::string e = exe;
-    return e.substr(0, e.rfind('/'));
-}
+std::string exe_dir() { return plat_exe_dir(); }
 
 /* the shader tree shipped with the launcher (third_party/shaders, installed as share/neogeo-launcher/shaders) */
 std::string bundled_shader_dir()
@@ -101,8 +93,8 @@ std::string bundled_shader_dir()
                                   e + "/../../third_party/shaders", e + "/../third_party/shaders" };
     for (auto &c : cands) {
         if (c.empty() || !file_exists(c + "/LICENSES.md")) continue;
-        char buf[PATH_MAX];
-        dir = realpath(c.c_str(), buf) ? buf : c;
+        char buf[4096];
+        dir = plat_realpath(c.c_str(), buf, sizeof buf) ? buf : c;
         break;
     }
     return dir;
@@ -151,7 +143,7 @@ static bool write_atomic(const std::string &path, const std::string &text)
     if (!fp) return false;
     fwrite(text.data(), 1, text.size(), fp);
     fclose(fp);
-    return rename(tmp.c_str(), path.c_str()) == 0;
+    return plat_rename(tmp.c_str(), path.c_str()) == 0;
 }
 
 static std::string fmt_params(const ShaderParams &p)

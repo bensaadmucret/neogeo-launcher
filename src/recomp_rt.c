@@ -10,7 +10,8 @@
 #include "m68k.h"
 #include <neogeorecomp/bus.h>
 #include <neogeorecomp/neogeo.h>
-#include <dlfcn.h>
+#include "platform.h"
+#include "rt/ngl_host.h"
 #include <sys/stat.h>
 int  ngl_mus_stopped(void);
 void ngl_mus_set_stopped(int s);
@@ -106,7 +107,7 @@ static void learn_load(const char *name, uint32_t offset, const uint8_t *data, s
     FILE *f = fopen(p, "rb");
     if (f) { fclose(f); return; }                     /* already known */
     snprintf(p, sizeof p, "%s/prg", learn_dir);
-    mkdir(p, 0755);
+    plat_mkdir(p);
     snprintf(p, sizeof p, "%s/prg/%s@%06x_%08x.bin", learn_dir, name, offset, h);
     if (!(f = fopen(p, "wb"))) return;
     fwrite(data, 1, size, f); fclose(f);
@@ -237,22 +238,41 @@ uint32_t recomp_hash(const uint8_t *p, size_t n)
     return h;
 }
 
+/* Windows game libraries get the launcher's addresses through ngl_bind and name their tables through
+   ngl_lookup (rt/ngl_host.h); Linux libraries resolve both directions through the dynamic linker */
+static ngl_lookup_fn lib_lookup;
+static void *lib_sym(void *lib, const char *name)
+{
+    void *p = plat_dlsym(lib, name);
+    return p ? p : lib_lookup ? (void *)lib_lookup(name) : NULL;
+}
+
 bool recomp_load_library(const char *path)
 {
-    void *lib = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-    if (!lib) { port_log("recomp: cannot load %s: %s\n", path, dlerror()); return false; }
-    const ngl_module_t *m = dlsym(lib, "ngl_modules");
-    const int *n = dlsym(lib, "ngl_nmodules");
+    void *lib = plat_dlopen(path);
+    if (!lib) { port_log("recomp: cannot load %s: %s\n", path, plat_dlerror()); return false; }
+    lib_lookup = (ngl_lookup_fn)plat_dlsym(lib, "ngl_lookup");
+    ngl_bind_fn bind = (ngl_bind_fn)plat_dlsym(lib, "ngl_bind");
+    if (bind) {
+        static ngl_host_t host;
+        host = (ngl_host_t){ NGL_HOST_VERSION, &ng_cpu, &ng_cycles, &ng_next_event, &ng_icount, &ng_pc_hi,
+                             &ngl_ram, ngl_code_page, &ngl_verify, &ngl_cart, bus_read8, bus_read16, bus_write8,
+                             bus_write16, ngl_code_write, ngl_verify_write, ngl_verify_io, ng_set_sr, ng_exception,
+                             ng_bad_dispatch };
+        if (bind(&host)) { port_log("recomp: %s was built for another launcher version\n", path); return false; }
+    }
+    const ngl_module_t *m = lib_sym(lib, "ngl_modules");
+    const int *n = lib_sym(lib, "ngl_nmodules");
     if (!m || !n) { port_log("recomp: %s contains no modules\n", path); return false; }
     modules = m; nmodules = *n;
     fnmap = calloc(0x100000, sizeof *fnmap);
     int with_ranges = 0;
     for (int i = 0; i < nmodules && i < 256; i++) {
         char sym[64];
-        snprintf(sym, sizeof sym, "m%d_ng_code_ranges", i); mod_ranges[i] = dlsym(lib, sym);
-        snprintf(sym, sizeof sym, "m%d_ng_code_bytes", i); mod_bytes[i] = dlsym(lib, sym);
+        snprintf(sym, sizeof sym, "m%d_ng_code_ranges", i); mod_ranges[i] = lib_sym(lib, sym);
+        snprintf(sym, sizeof sym, "m%d_ng_code_bytes", i); mod_bytes[i] = lib_sym(lib, sym);
         snprintf(sym, sizeof sym, "m%d_ng_code_nranges", i);
-        const size_t *nr = dlsym(lib, sym);
+        const size_t *nr = lib_sym(lib, sym);
         mod_nranges[i] = nr ? *nr : 0;
         if (mod_ranges[i] && nr) with_ranges++;
     }
@@ -433,7 +453,7 @@ static void ram_snapshot(uint32_t pc)
     const char *dirs[2] = { export_dir, learn_dir };
     for (int d = 0; d < 2; d++) {
         if (!dirs[d][0]) continue;
-        if (d == 1) snprintf(p, sizeof p, "%s/prg", dirs[d]), mkdir(p, 0755);
+        if (d == 1) snprintf(p, sizeof p, "%s/prg", dirs[d]), plat_mkdir(p);
         snprintf(p, sizeof p, d == 1 ? "%s/prg/@RAM@100000_%06x_%08x.bin" : "%s/@RAM@100000_%06x_%08x.bin", dirs[d], pc, h);
         FILE *f = fopen(p, "rb");
         if (f) { fclose(f); continue; }

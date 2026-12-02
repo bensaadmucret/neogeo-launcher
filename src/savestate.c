@@ -4,6 +4,7 @@
 #include "m68k.h"
 #include "miniz.h"
 #include "recomp_rt.h"
+#include "platform.h"
 #include <neogeorecomp/cpu.h>
 
 #include <errno.h>
@@ -108,7 +109,7 @@ static void make_parent_dirs(const char *path)
     char d[1024];
     snprintf(d, sizeof d, "%s", path);
     for (char *p = d + 1; *p; p++)
-        if (*p == '/') { *p = 0; mkdir(d, 0755); *p = '/'; }
+        if (*p == '/' && p[-1] != ':') { *p = 0; plat_mkdir(d); *p = '/'; }
 }
 
 /* the whole machine, in a fixed order */
@@ -191,7 +192,7 @@ static bool write_file(const char *path, const FileHeader *h, const void *data, 
     if (!f) return false;
     bool ok = fwrite(h, sizeof *h, 1, f) == 1 && fwrite(data, 1, n, f) == n;
     ok = fclose(f) == 0 && ok;
-    if (ok) ok = rename(tmp, path) == 0;   /* atomic: an old slot survives a failed save */
+    if (ok) ok = plat_rename(tmp, path) == 0;   /* atomic: an old slot survives a failed save */
     if (!ok) remove(tmp);
     return ok;
 }

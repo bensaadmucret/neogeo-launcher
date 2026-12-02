@@ -4,6 +4,15 @@ The version is kept in `VERSION`, raised for every release and shown in the libr
 `neogeo-launcher --version`. Release tags are `v<version>`; the AppImage is named
 `NeoGeoLauncher-<version>-x86_64.AppImage`.
 
+## 0.9 – 2026-12-02
+
+- Windows version: portable ZIP folder (`NeoGeoLauncher-<version>-windows-x64.zip`) with Python's embeddable
+  package and TinyCC for the background translation; settings, saves, caches and temporary files stay in
+  `user\` next to the .exe. Cross-built on Linux (`tools/build_windows.sh`), also by the release workflow.
+- Translated games on Windows are DLLs that get the launcher's addresses at load time (`src/rt/ngl_host.h`);
+  a game translates in seconds with TinyCC and stays bit-exact with the interpreter.
+- New operating system layer (`src/platform.c`) for processes, libraries and paths on Linux and Windows.
+
 ## 0.8 – 2026-12-02
 
 - Shaders: imgborder-royale-kurozumi preset removed (with its border shader and texture).

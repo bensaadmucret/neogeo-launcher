@@ -32,11 +32,23 @@ typedef struct {
     uint8_t  stopped;   /* STOP executed; waits for an interrupt */
 } ng_cpu_t;
 
+#ifdef NGL_HOST_TABLE   /* NGL: Windows game library, the launcher hands over the addresses (ngl_host.h) */
+extern ng_cpu_t *ngl_p_cpu;
+extern int64_t *ngl_p_cycles, *ngl_p_next_event;
+extern uint64_t *ngl_p_icount;
+extern uint32_t *ngl_p_pc_hi;
+#define ng_cpu        (*ngl_p_cpu)
+#define ng_cycles     (*ngl_p_cycles)
+#define ng_next_event (*ngl_p_next_event)
+#define ng_icount     (*ngl_p_icount)
+#define ng_pc_hi      (*ngl_p_pc_hi)
+#else
 extern ng_cpu_t ng_cpu;
 extern int64_t  ng_cycles;      /* 68k clocks since power-on */
 extern int64_t  ng_next_event;  /* recompiled code yields once ng_cycles reaches this */
 extern uint64_t ng_icount;      /* instructions executed natively (for --verify) */
 extern uint32_t ng_pc_hi;       /* NGL: upper PC byte (Musashi keeps the PC 32 bits wide) */
+#endif
 
 /* Opens every recompiled instruction: its base cycle cost, and a count
  * the verifier uses to replay the same number of instructions. */
