@@ -1,0 +1,69 @@
+# Changelog
+
+The version is kept in `VERSION`, raised for every release and shown in the library's title line and by
+`neogeo-launcher --version`. Release tags are `v<version>`; the AppImage is named
+`NeoGeoLauncher-<version>-x86_64.AppImage`.
+
+## 0.8 – 2026-12-02
+
+- Shaders: imgborder-royale-kurozumi preset removed (with its border shader and texture).
+
+## 0.7 – 2026-12-02
+
+- Menus: text cut with "..." scrolls as a marquee after 1.5 s (selected row, page title, hint line), rests
+  1.5 s at the end and starts over.
+- In-game menu: DISPLAY in the main menu no longer shows the shader; SHADER SETTINGS directly below PRESET.
+- Preset row: left/right shows the next name at once (yellow) and loads it 0.4 s after the last step –
+  quick and without skipped entries.
+- Preset browser: ".." as the first entry of every folder goes one level up; a folder opens on the preset in
+  use.
+
+## 0.6 – 2026-12-02
+
+- Library: right on a game opens its options (Y still works); LB/RB and Page Up/Down jump to the
+  previous/next first letter (instead of left/right).
+- Menus: right opens a page and left goes back on rows without a value.
+- In-game menu restructured: shader moved into Display (sections Shader, Picture, Menu); preset row switches
+  presets with left/right; shader settings (panel & mask, all parameters) as their own page; volume directly
+  in the main menu; save/load state pick the slot with left/right; new entry QUIT LAUNCHER closes the game
+  and the library.
+
+## 0.5 – 2026-12-02
+
+- In-game menu: with text size SMALL the box keeps the width of MEDIUM and fits more text into it.
+
+## 0.4 – 2026-12-02
+
+- Display → FRAME RATE: ORIGINAL (VRR) – the console's 59.60 Hz with a precise timer, for FreeSync/G-Sync;
+  60 HZ (VSYNC) – default, one frame per refresh of a 60 Hz screen (also 120/180/240 Hz), no tearing or
+  judder, game 0.7 % faster; AUTO (EXPERIMENTAL) – guesses from the refresh rate (ORIGINAL from 100 Hz).
+- Sound follows the frame rate (resampled, queue kept at about 60 ms).
+- Vsync that does not wait is detected and replaced by the timer.
+
+## 0.3 – 2026-12-02
+
+- In-game menu: text size follows the library setting and can be changed under Display (small, medium,
+  large; saved for both); the box may be a little wider (44 columns, at most 84 % of the window).
+- Shaders: koko-aio presets removed again.
+
+## 0.2 – 2026-12-01
+
+- Shaders: crt-royale presets from libretro/slang-shaders' presets folder (crt-royale smooth, kurozumi,
+  xm29plus, downsample, imgborder, and crt-royale-fast with its 4k variants) as collection CRT-ROYALE.
+- Shaders: koko-aio presets by kokoko3k as collection KOKO-AIO (removed in 0.3). The preset browser hides
+  folders without presets.
+- Menus: scroll arrows are filled triangles.
+- Version number in the library and `--version`; versioned AppImage name.
+
+## 0.1 – 2026-12-01
+
+First AppImage handed out for testing (up to commit 13b7061):
+
+- Static recompilation of all 93 Neo Geo CD titles and 113 cartridge sets, HLE BIOS, background translation.
+- Library: ROM folders, filters (all, favourites, recently played, CD, AES/MVS, native, not translated),
+  play time, favourites, text size, per-game settings.
+- In-game menu: save states (10 slots), shaders (Sonkun and guest presets), display, sound, controls,
+  game settings.
+- Controls: remappable keys and gamepad buttons for two players, button combinations (A+B, C+D, B+C, A+B+C),
+  PlayStation button names.
+- Fixes: Last Blade 2 "DISK I/O ERROR" at the third fight; CD-DA track numbers are BCD (stages without music).

@@ -1,0 +1,191 @@
+/* Neo Geo Launcher - native Neo Geo port core (Neo Geo CD and cartridges). Shared machine state. All game
+ * data is loaded at runtime from the user's disc or set; the repository contains no game data. */
+#ifndef NGCD_H
+#define NGCD_H
+#include <stdint.h>
+#include <stdbool.h>
+#include <stdio.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* --- Timing ---------------------------------------------------------------
+ * All clocks derive from one master clock: 68000 = /2, Z80 = /6, YM2610 = /3, pixel = /4. Home systems (AES,
+ * Neo Geo CD/CDZ) run at 24.167829 MHz -> 59.599484 Hz, the MVS at 24.000000 MHz -> 59.185606 Hz (1536 master
+ * clocks/line x 264 lines). Per frame the emulation is independent of this (same cycle count per line); the
+ * master clock only determines the real-time speed and the ratio to CD-DA (fixed 44.1 kHz). */
+#define MASTER_CLOCK_HOME 24167829.0   /* AES, Neo Geo CD/CDZ */
+#define MASTER_CLOCK_MVS  24000000.0
+#ifndef MASTER_CLOCK
+#define MASTER_CLOCK      MASTER_CLOCK_HOME
+#endif
+#define M68K_CLOCK        (MASTER_CLOCK / 2)
+#define Z80_CLOCK         (MASTER_CLOCK / 6)
+#define YM_CLOCK          (MASTER_CLOCK / 3)
+#define LINES_PER_FRAME   264
+#define M68K_CYC_PER_LINE 768          /* 384 Pixel * 2 */
+#define Z80_CYC_PER_LINE  256
+#define SCREEN_W          320
+#define SCREEN_H          224
+#define FIRST_VIS_LINE    16           /* first visible raster line */
+#define VBLANK_LINE       (FIRST_VIS_LINE + SCREEN_H)
+
+/* --- input bits (active high, internal) ---------------------------------- */
+enum { IN_UP = 1, IN_DOWN = 2, IN_LEFT = 4, IN_RIGHT = 8,
+       IN_A = 16, IN_B = 32, IN_C = 64, IN_D = 128 };
+enum { ST_P1START = 1, ST_P1SELECT = 2, ST_P2START = 4, ST_P2SELECT = 8 };
+
+enum { SYS_CD = 0, SYS_AES = 1 };   /* Neo Geo CD or cartridge in home mode (HLE AES) */
+
+typedef struct {
+    int      sys;               /* SYS_CD or SYS_AES */
+    /* Cartridge (SYS_AES only): ROM regions, loaded at runtime from the user's ZIP set. The first MB of the
+     * P-ROM is also in ram[0..0xFFFFF] (68k view), work RAM in ram[0x100000..0x10FFFF]; from $200000 the bank
+     * window (prom_bank). */
+    uint8_t *prom;  uint32_t prom_size, prom_bank, prom_bank_base;   /* base = P-ROM offset of the window
+                                                                        $200000 */
+    uint8_t *crom;  uint32_t crom_size;   /* C-ROM pairs byte-interleaved */
+    uint8_t *vroma; uint32_t vroma_size;  /* ADPCM-A */
+    uint8_t *vromb; uint32_t vromb_size;  /* ADPCM-B (without separate files = vroma) */
+    uint8_t *m1;    uint32_t m1_size;     /* Z80 program */
+    uint8_t  z80_bank[4];                 /* windows $F000/$E000/$C000/$8000 (2/4/8/16 KiB) */
+    uint16_t ngh;
+    /* memory */
+    uint8_t  ram[0x200000];     /* 68k-RAM 2 MiB, big endian */
+    uint8_t  spr[0x400000];     /* Sprite-RAM 4 MiB */
+    uint8_t  fix[0x80000];      /* FIX RAM 128 KiB (CD) or S-ROM up to 512 KiB (cartridge, CMC50) */
+    uint32_t fix_size;
+    uint8_t  pcm[0x100000];     /* ADPCM-RAM 1 MiB */
+    uint8_t  z80ram[0x10000];   /* Z80-RAM 64 KiB */
+    uint8_t  memcard[0x2000];   /* memory card 8 KiB */
+    uint8_t  bios[0x80000];     /* optional: CD BIOS (reference/data reads only) */
+    bool     have_bios;
+    uint8_t  zoomy[0x10000];    /* vertical zoom table (000-lo.lo or generated) */
+
+    /* LSPC / Video */
+    uint16_t vram[0x10000];
+    uint16_t vram_addr, vram_mod;
+    uint16_t lspc_mode;         /* 0x3C0006 */
+    uint8_t  anim_counter, anim_timer;
+    uint32_t timer_reload;      /* 0x3C0008/0A */
+    int64_t  timer_count;
+    uint16_t pal[2][0x1000];
+    int      pal_bank;
+    bool     shadow;
+    int      vpos;              /* current raster line 0..263 */
+    bool     spr_disable, fix_disable, video_enable;
+
+    /* Interrupts */
+    int      irq_pending;       /* bit mask level 1..3 */
+    uint16_t irq_mask;          /* 0xFF0002 */
+    uint16_t irq_cfg;           /* 0xFF0004 */
+
+    /* CD controller / upload window */
+    uint8_t  upload_area;       /* 0xFF0105 */
+    uint8_t  spr_bank, pcm_bank;
+    bool     z80_reset;
+
+    /* sound communication */
+    uint8_t  sound_cmd, sound_reply;
+    bool     sound_nmi;
+
+    /* input */
+    uint8_t  in_p1, in_p2, in_status;
+
+    /* CD-DA */
+    int      cdda_track;        /* 0 = off */
+    bool     cdda_loop, cdda_paused;
+    uint32_t cdda_pos, cdda_start, cdda_len; /* in frames (1/75 s), relative to the track */
+
+    /* soft DIP overrides (-1 = game default) */
+    int      dip_count[2];
+    int      dip_opt[10];
+    int      region;          /* BIOS_COUNTRY: 0 Japan, 1 USA, 2 Europe */
+    char     save_dir[512];   /* empty = no memory card */
+
+    bool     fixed_time;      /* fixed clock time (reproducible test runs) */
+    uint64_t frame;
+    bool     trace;
+} NGCD;
+
+extern NGCD *ng;
+
+/* bus68k.c */
+void     bus_init(void);
+uint16_t bus_read16(uint32_t a);
+void     bus_write16(uint32_t a, uint16_t v);
+uint8_t  bus_read8(uint32_t a);
+void     bus_write8(uint32_t a, uint8_t v);
+uint32_t bus_read32(uint32_t a);
+void     bus_write32(uint32_t a, uint32_t v);
+void     m68k_update_irq(void);
+int      ngl_irq_vector(int level);
+#define  IRQ_VBLANK 1   /* Level */
+#define  IRQ_TIMER  (ng->sys == SYS_AES ? 2 : 3)   /* cartridge: level 2 (autovector $68), CD: level 3 ($64) */
+
+/* video.c */
+void video_init(const char *lo_rom_path);
+void video_render_line(int vpos, uint32_t *fb);
+uint16_t video_lspc_read(uint32_t a);
+void video_lspc_write(uint32_t a, uint16_t v);
+void video_end_frame(void);
+uint32_t video_color(uint16_t c);
+
+/* disc.c */
+bool   disc_open(const char *cue_or_bin);
+long   disc_file_size(const char *name);
+long   disc_read_file(const char *name, uint8_t *dst, long max);
+int    disc_track_count(void);
+bool   disc_track_info(int track, uint32_t *lba, uint32_t *frames);
+size_t disc_read_audio(uint32_t lba, uint32_t nframes, int16_t *out);
+uint32_t disc_id(void);
+int    disc_file_count(void);
+const char *disc_file_name(int i);
+
+/* cart.c */
+bool     cart_load(const char *zip_path);
+uint32_t cart_bank_offset(void);
+void     cart_set_bank(uint32_t n);
+void     cart_set_bank_base(uint32_t base);
+uint32_t cart_id(void);
+void     hle_print_dips(void);
+size_t   hle_dips_text(char *buf, size_t n);
+const char *cart_title(const char *set, const char **year, const char **maker);
+bool     cart_probe(const char *zip_path);
+/* cart_prot.c */
+bool     cart_prot_known(const char *set);
+void     cart_prot_load(const char *set);
+extern int cart_fix_banktype;
+void     cart_prot_reset(void);
+bool     cart_prot_read16(uint32_t a, uint16_t *v);
+bool     cart_prot_write16(uint32_t a, uint16_t v);
+bool     cart_prot_write8(uint32_t a, uint8_t v);
+
+/* hle_bios.c */
+void hle_boot(void);
+bool hle_load_file(const char *name, int bank, uint32_t offset);
+void hle_frame(void);
+bool hle_load_bios_data(const char *path); /* NULL/invalid -> generate tables */   /* once per frame (CD-DA mailbox) */
+
+/* sound.cpp */
+void sound_init(void);
+void sound_reset_z80(void);
+void sound_run_line(void);              /* one raster line of Z80 + YM */
+void sound_write_cmd(uint8_t cmd);
+int  sound_fetch(int16_t *out, int max_frames); /* 44.1 kHz Stereo */
+int  sound_output_rate(void);
+void sound_end_frame(void);
+
+/* main.c */
+void port_log(const char *fmt, ...);
+
+static inline uint16_t rd16(const uint8_t *p) { return (uint16_t)(p[0] << 8 | p[1]); }
+static inline uint32_t rd32(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
+static inline void wr16(uint8_t *p, uint16_t v) { p[0] = v >> 8; p[1] = (uint8_t)v; }
+static inline void wr32(uint8_t *p, uint32_t v) { p[0] = v >> 24; p[1] = v >> 16; p[2] = v >> 8; p[3] = (uint8_t)v; }
+
+#ifdef __cplusplus
+}
+#endif
+#endif
