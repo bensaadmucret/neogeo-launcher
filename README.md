@@ -13,7 +13,14 @@ Download the AppImage from the [releases](../../releases), make it executable an
 folders in the library's settings.
 
 **Requirements:** 64-bit x86 Linux (glibc 2.34 or newer) with OpenGL 3.3. The background translation needs
-`python3` and a C compiler (`cc`, e.g. gcc); without them games still run, in the built-in interpreter.
+Python 3 and a C compiler; without them games still run, in the built-in interpreter. `ccache` is optional
+and speeds up translating a game again.
+
+| Distribution | Translation tools | FUSE, only if the AppImage does not start |
+|---|---|---|
+| Fedora | `sudo dnf install python3 gcc` | `sudo dnf install fuse-libs` |
+| Debian / Ubuntu | `sudo apt install python3 gcc libc6-dev` | `sudo apt install libfuse2` (Ubuntu 24.04: `libfuse2t64`) |
+| Arch | `sudo pacman -S --needed python gcc` | `sudo pacman -S --needed fuse2` |
 
 ## Features
 
