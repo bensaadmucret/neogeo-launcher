@@ -234,36 +234,43 @@ std::string run_print_id(const std::string &path)
     return out;
 }
 
+/* finds the ids of all games without one (neogeo-launcher <game> --print-id, four at a time). Asked again while
+   it runs (a ROM folder was added meanwhile), it takes the new games afterwards instead of dropping the call. */
+std::atomic<bool> g_id_again{false};
 void start_id_worker()
 {
-    if (g_id_busy.exchange(true)) return;
-    std::vector<std::pair<std::string, std::string>> todo;   /* key, path */
-    {
-        std::lock_guard<std::mutex> lk(g_mx);
-        for (auto &g : g_games) if (g.id.empty()) todo.push_back({id_key(g), g.path});
-    }
-    g_id_todo = (int)todo.size();
-    std::thread([todo]() {
-        std::mutex qm;
-        size_t next = 0;
-        auto work = [&]() {
-            for (;;) {
-                size_t i;
-                { std::lock_guard<std::mutex> lk(qm); if (next >= todo.size()) return; i = next++; }
-                std::string id = run_print_id(todo[i].second);
+    if (g_id_busy.exchange(true)) { g_id_again = true; return; }
+    std::thread([]() {
+        do {
+            g_id_again = false;
+            std::vector<std::pair<std::string, std::string>> todo;   /* key, path */
+            {
                 std::lock_guard<std::mutex> lk(g_mx);
-                if (!id.empty()) {
-                    g_idcache[todo[i].first] = id;
-                    g_id_dirty = true;
-                    for (auto &g : g_games) if (g.path == todo[i].second) g.id = id;
-                }
-                g_id_todo--;
+                for (auto &g : g_games) if (g.id.empty()) todo.push_back({id_key(g), g.path});
             }
-        };
-        std::thread t[4] = { std::thread(work), std::thread(work), std::thread(work), std::thread(work) };
-        for (auto &x : t) x.join();
-        { std::lock_guard<std::mutex> lk(g_mx); save_idcache(); }
+            g_id_todo = (int)todo.size();
+            std::mutex qm;
+            size_t next = 0;
+            auto work = [&]() {
+                for (;;) {
+                    size_t i;
+                    { std::lock_guard<std::mutex> lk(qm); if (next >= todo.size()) return; i = next++; }
+                    std::string id = run_print_id(todo[i].second);
+                    std::lock_guard<std::mutex> lk(g_mx);
+                    if (!id.empty()) {
+                        g_idcache[todo[i].first] = id;
+                        g_id_dirty = true;
+                        for (auto &g : g_games) if (g.path == todo[i].second) g.id = id;
+                    }
+                    g_id_todo--;
+                }
+            };
+            std::thread t[4] = { std::thread(work), std::thread(work), std::thread(work), std::thread(work) };
+            for (auto &x : t) x.join();
+            { std::lock_guard<std::mutex> lk(g_mx); save_idcache(); }
+        } while (g_id_again.exchange(false));
         g_id_busy = false;
+        if (g_id_again.exchange(false)) start_id_worker();   /* asked in the moment between the two lines above */
     }).detach();
 }
 
@@ -902,6 +909,8 @@ int gui_main(const char *argv0)
     bool done = false;
     Uint32 last_status = 0;
     bool test_translate = getenv("NGL_GUI_TEST_TRANSLATE_ALL") != nullptr;   /* test: queue everything */
+    const char *test_add_dir = getenv("NGL_GUI_TEST_ADD_DIR");
+    Uint32 test_add_at = test_add_dir && strrchr(test_add_dir, '@') ? (Uint32)atol(strrchr(test_add_dir, '@') + 1) : 0;
     games_page();
     if (const char *t = getenv("NGL_GUI_TEST_SETTINGS")) {                     /* test: open game settings */
         std::string found;
@@ -959,6 +968,13 @@ int gui_main(const char *argv0)
             }
         }
         Uint32 now = SDL_GetTicks();
+        if (test_add_dir && now - shot_t0 >= test_add_at) {   /* test: NGL_GUI_TEST_ADD_DIR=folder@ms */
+            std::string d = test_add_dir;
+            d = d.substr(0, d.rfind('@'));
+            test_add_dir = nullptr;
+            if (std::find(g_cfg.rom_dirs.begin(), g_cfg.rom_dirs.end(), d) == g_cfg.rom_dirs.end()) g_cfg.rom_dirs.push_back(d);
+            save_settings(); rescan(); refresh_meta(); start_id_worker();
+        }
         if (now - last_status > 1000) {
             poll_jobs();
             refresh_status();

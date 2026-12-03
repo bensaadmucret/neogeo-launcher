@@ -4,6 +4,12 @@ The version is kept in `VERSION`, raised for every release and shown in the libr
 `neogeo-launcher --version`. Release tags are `v<version>`; the AppImage is named
 `NeoGeoLauncher-<version>-x86_64.AppImage`.
 
+## 0.11 – 2026-12-03
+
+- Library: a ROM folder added while game ids were still being checked was never checked, so its games stayed
+  at "checking" (and queued translations waited forever). The check now takes newly added games afterwards.
+  Affected Linux and Windows alike; most visible with a second folder added right after the first.
+
 ## 0.10 – 2026-12-03
 
 - Windows: games stayed at "checking" and "queued" because the library got no game ids. Child processes now
