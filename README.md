@@ -77,7 +77,10 @@ Every game is translated **once**; nothing has to be done by hand:
    adds it to the translation after the session.
 
 *Translate all games* in the main menu translates the whole library in advance, one game after the other.
-A game's options offer *Retranslate* and *Play in interpreter*.
+A game's options offer *Retranslate* and *Play in interpreter*. If a translation fails, the game is marked
+*failed* and its options show why; it keeps playing in the interpreter. On Windows a virus scanner may remove
+or block the translated game library (a DLL built on your computer) – in that case allow the launcher's
+folder in the scanner and choose *Translate again*.
 
 ## Interpreter, static recompilation and emulators
 

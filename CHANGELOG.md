@@ -4,6 +4,16 @@ The version is kept in `VERSION`, raised for every release and shown in the libr
 `neogeo-launcher --version`. Release tags are `v<version>`; the AppImage is named
 `NeoGeoLauncher-<version>-x86_64.AppImage`.
 
+## 0.12 – 2026-12-03
+
+- Library: a translation lock left behind by an interrupted translation (computer switched off, crash) kept the
+  game at "translating" and blocked every further translation. The translator now writes its process id into
+  the lock, and the library removes locks whose process is gone.
+- New status FAILED (red): a translation that ended without a game library, or a library the game could not
+  load, is shown with its reason in the game options (*Error*), with *Translate again*.
+- A game whose translated library cannot be loaded (removed or blocked by a virus scanner, damaged) now plays in
+  the interpreter instead of not starting, and leaves the reason for the library.
+
 ## 0.11 – 2026-12-03
 
 - Library: a ROM folder added while game ids were still being checked was never checked, so its games stayed

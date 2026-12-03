@@ -508,7 +508,18 @@ int main(int argc, char **argv)
     m68k_set_cpu_type(M68K_CPU_TYPE_68000);
     recomp_init();
     if (profile_path) recomp_open_profile(profile_path);
-    if (recomp_lib && !recomp_load_library(recomp_lib)) return 1;
+    if (recomp_lib == auto_lib && auto_lib[0]) {
+        /* the cached game library: if it cannot be loaded (removed or blocked by a virus scanner, damaged), play
+           in the interpreter and leave the reason next to it for the library (gui.cpp shows FAILED) */
+        char ep[1100];
+        snprintf(ep, sizeof ep, "%s.load_error", auto_lib);
+        if (!recomp_load_library(recomp_lib)) {
+            FILE *f = fopen(ep, "w");
+            if (f) { fprintf(f, "%s\n", recomp_load_error()); fclose(f); }
+            recomp_lib = NULL;
+            learn_dir = NULL;
+        } else remove(ep);
+    } else if (recomp_lib && !recomp_load_library(recomp_lib)) return 1;
     if (learn_dir && recomp_active()) recomp_enable_learning(learn_dir);
     if (cart)     /* report the P-ROM like a loaded program file; recomp_bank_changed reports banks when
                      switching */

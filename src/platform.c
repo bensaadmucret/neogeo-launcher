@@ -166,6 +166,14 @@ const char *plat_strcasestr(const char *hay, const char *needle)
 
 struct plat_proc { HANDLE proc, job; };
 static char s_spawn_err[96];
+bool plat_pid_alive(long pid)
+{
+    HANDLE h = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)pid);
+    if (!h) return GetLastError() == ERROR_ACCESS_DENIED;          /* exists, but not ours to open */
+    bool alive = WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
+    CloseHandle(h);
+    return alive;
+}
 const char *plat_spawn_error(void) { return s_spawn_err; }
 
 /* quoting for CreateProcess (the rules of CommandLineToArgvW / the C runtime) */
@@ -369,6 +377,7 @@ const char *plat_strcasestr(const char *hay, const char *needle)
 
 struct plat_proc { pid_t pid; int done, code; };
 const char *plat_spawn_error(void) { return strerror(errno); }
+bool plat_pid_alive(long pid) { return pid > 0 && (kill((pid_t)pid, 0) == 0 || errno == EPERM); }
 
 plat_proc *plat_spawn(const char *const *argv, const char *log, int flags)
 {

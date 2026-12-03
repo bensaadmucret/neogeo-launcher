@@ -86,7 +86,7 @@ void save_settings() { ngl::save_settings(g_cfg); }
 
 /* ---------- library -------------------------------------------------------- */
 enum class Sys { CD, AES };
-enum class Status { Unknown, Interpreter, Queued, Translating, Native };
+enum class Status { Unknown, Interpreter, Queued, Translating, Native, Failed };
 
 struct Game {
     std::string path, title, set, year, maker;
@@ -276,15 +276,60 @@ void start_id_worker()
 
 std::string game_cache(const Game &g) { return cache_dir() + "/recomp/" + g.id; }
 
-/* ---------- translation queue --------------------------------------------- */
-std::deque<std::string> g_queue;   /* paths */
+/* <game cache>/.running marks a translation in progress: created by whoever starts it, the translator writes
+   its process id into it. A lock whose process is gone (computer switched off, crash, logout) is stale and
+   removed - otherwise the game would stay at "translating" and no other translation would ever start. */
 plat_proc *g_job = nullptr;          /* the running translation */
 std::string g_job_path, g_job_lock;
+bool lock_active(const std::string &dir)
+{
+    std::string p = dir + "/.running";
+    FILE *f = fopen(p.c_str(), "r");
+    if (!f) return false;
+    long pid = 0;
+    if (fscanf(f, "%ld", &pid) != 1) pid = 0;
+    fclose(f);
+    if (pid > 0 && plat_pid_alive(pid)) return true;
+    if (g_job && p == g_job_lock) return true;                 /* our own job, before its id is written */
+    struct stat st;
+    if (pid <= 0 && stat(p.c_str(), &st) == 0 && time(nullptr) - st.st_mtime < 180) return true;   /* starting */
+    remove(p.c_str());
+    return false;
+}
+
+/* a translation that ended without a game library: the last line of its log says why (empty: none failed) */
+std::string translation_error(const std::string &dir)
+{
+    if (FILE *e = fopen((dir + "/game.so.load_error").c_str(), "r")) {   /* written by the game (main.c) */
+        char line[256] = "";
+        if (!fgets(line, sizeof line, e)) line[0] = 0;
+        fclose(e);
+        line[strcspn(line, "\r\n")] = 0;
+        return line[0] ? line : "cannot load the game library";
+    }
+    FILE *f = fopen((dir + "/recomp.log").c_str(), "rb");
+    if (!f) return "";
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, n > 4096 ? n - 4096 : 0, SEEK_SET);
+    std::string tail(4096, 0);
+    tail.resize(fread(&tail[0], 1, tail.size(), f));
+    fclose(f);
+    if (tail.find("Done:") != std::string::npos)   /* translated, but the library is gone */
+        return exists(dir + "/game.so") ? "" : "game library missing - removed by a virus scanner?";
+    while (!tail.empty() && isspace((unsigned char)tail.back())) tail.pop_back();
+    size_t nl = tail.rfind('\n');
+    std::string last = nl == std::string::npos ? tail : tail.substr(nl + 1);
+    return last.empty() ? "unknown error, see recomp.log" : last;
+}
+
+/* ---------- translation queue --------------------------------------------- */
+std::deque<std::string> g_queue;   /* paths */
 
 bool any_running_lock()
 {
     std::lock_guard<std::mutex> lk(g_mx);
-    for (auto &g : g_games) if (!g.id.empty() && exists(game_cache(g) + "/.running")) return true;
+    for (auto &g : g_games) if (!g.id.empty() && lock_active(game_cache(g))) return true;
     return false;
 }
 
@@ -367,9 +412,10 @@ void refresh_status()
     for (auto &g : g_games) {
         if (g.id.empty()) { g.status = Status::Unknown; continue; }
         std::string d = game_cache(g);
-        if (g.path == g_job_path || exists(d + "/.running")) g.status = Status::Translating;
+        if (g.path == g_job_path || lock_active(d)) g.status = Status::Translating;
         else if (std::find(g_queue.begin(), g_queue.end(), g.path) != g_queue.end()) g.status = Status::Queued;
-        else if (exists(d + "/game.so")) g.status = Status::Native;
+        else if (exists(d + "/game.so") && !exists(d + "/game.so.load_error")) g.status = Status::Native;
+        else if (!translation_error(d).empty()) g.status = Status::Failed;
         else g.status = Status::Interpreter;
     }
 }
@@ -456,6 +502,7 @@ const char *status_text(Status s)
     case Status::Translating: return "TRANSLATING";
     case Status::Queued: return "QUEUED";
     case Status::Interpreter: return "INTERPRETER";
+    case Status::Failed: return "FAILED";
     default: return "CHECKING";
     }
 }
@@ -466,6 +513,7 @@ ImU32 status_col(Status s)
     case Status::Translating: return neoui::COL_ORANGE;
     case Status::Queued: return neoui::COL_YELLOW;
     case Status::Interpreter: return neoui::COL_WHITE;
+    case Status::Failed: return neoui::COL_RED;
     default: return neoui::COL_GREY;
     }
 }
@@ -631,7 +679,7 @@ void main_menu_page()
         rows.push_back(neoui::action("BACK TO THE GAMES", []() { ui.pop(); }));
         rows.push_back(neoui::action("TRANSLATE ALL GAMES", []() {
             std::vector<std::string> paths;
-            { std::lock_guard<std::mutex> lk(g_mx); for (auto &g : g_games) if (g.status == Status::Interpreter || g.status == Status::Unknown) paths.push_back(g.path); }
+            { std::lock_guard<std::mutex> lk(g_mx); for (auto &g : g_games) if (g.status == Status::Interpreter || g.status == Status::Unknown || g.status == Status::Failed) paths.push_back(g.path); }
             for (auto &p : paths) enqueue(p);
             ui.say(std::to_string(paths.size()) + " GAMES QUEUED");
         }, "every game without a native library, one at a time"));
@@ -725,8 +773,9 @@ void game_options_page(const std::string &path)
             std::lock_guard<std::mutex> lk(g_mx);
             for (auto &x : g_games) if (x.path == path) x.favourite = gs.favourite;
         }, "favourites have their own filter (X) and a * in the list"));
-        if (g.status == Status::Interpreter || g.status == Status::Unknown)
-            rows.push_back(neoui::action("TRANSLATE NOW", [path]() { enqueue(path); ui.say("QUEUED"); },
+        if (g.status == Status::Interpreter || g.status == Status::Unknown || g.status == Status::Failed)
+            rows.push_back(neoui::action(g.status == Status::Failed ? "TRANSLATE AGAIN" : "TRANSLATE NOW",
+                                         [path]() { enqueue(path); ui.say("QUEUED"); },
                                          "build the native game library in the background"));
         if (g.status == Status::Native)
             rows.push_back(neoui::action("RETRANSLATE", [path]() {
@@ -744,6 +793,12 @@ void game_options_page(const std::string &path)
         Row st = neoui::info("STATUS", status_text(g.status));
         st.value_col = status_col(g.status);
         rows.push_back(st);
+        if (g.status == Status::Failed && !g.id.empty()) {
+            Row er = neoui::info("ERROR", upper(translation_error(game_cache(g))));
+            er.value_col = neoui::COL_RED;
+            er.desc = "details: " + game_cache(g) + "/recomp.log";
+            rows.push_back(er);
+        }
         rows.push_back(neoui::info("SYSTEM", g.sys == Sys::CD ? "NEO GEO CD" : "AES/MVS CARTRIDGE"));
         rows.push_back(neoui::info("PLAY TIME", play_time_text(g.play_seconds)));
         rows.push_back(neoui::info("LAST PLAYED", last_played_text(g.last_played)));

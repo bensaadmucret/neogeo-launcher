@@ -247,10 +247,17 @@ static void *lib_sym(void *lib, const char *name)
     return p ? p : lib_lookup ? (void *)lib_lookup(name) : NULL;
 }
 
+static char load_error[256];
+const char *recomp_load_error(void) { return load_error; }
+
 bool recomp_load_library(const char *path)
 {
     void *lib = plat_dlopen(path);
-    if (!lib) { port_log("recomp: cannot load %s: %s\n", path, plat_dlerror()); return false; }
+    if (!lib) {
+        snprintf(load_error, sizeof load_error, "cannot load the game library (%s)", plat_dlerror());
+        port_log("recomp: %s\n", load_error);
+        return false;
+    }
     lib_lookup = (ngl_lookup_fn)plat_dlsym(lib, "ngl_lookup");
     ngl_bind_fn bind = (ngl_bind_fn)plat_dlsym(lib, "ngl_bind");
     if (bind) {
@@ -259,11 +266,19 @@ bool recomp_load_library(const char *path)
                              &ngl_ram, ngl_code_page, &ngl_verify, &ngl_cart, bus_read8, bus_read16, bus_write8,
                              bus_write16, ngl_code_write, ngl_verify_write, ngl_verify_io, ng_set_sr, ng_exception,
                              ng_bad_dispatch };
-        if (bind(&host)) { port_log("recomp: %s was built for another launcher version\n", path); return false; }
+        if (bind(&host)) {
+            snprintf(load_error, sizeof load_error, "game library built for another launcher version");
+            port_log("recomp: %s was built for another launcher version\n", path);
+            return false;
+        }
     }
     const ngl_module_t *m = lib_sym(lib, "ngl_modules");
     const int *n = lib_sym(lib, "ngl_nmodules");
-    if (!m || !n) { port_log("recomp: %s contains no modules\n", path); return false; }
+    if (!m || !n) {
+        snprintf(load_error, sizeof load_error, "game library contains no modules");
+        port_log("recomp: %s contains no modules\n", path);
+        return false;
+    }
     modules = m; nmodules = *n;
     fnmap = calloc(0x100000, sizeof *fnmap);
     int with_ranges = 0;

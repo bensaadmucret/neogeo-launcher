@@ -17,6 +17,7 @@ typedef struct {
 void     recomp_init(void);
 void     recomp_bank_changed(void);   /* cartridge: new bank base (report/activate) */
 bool     recomp_load_library(const char *path);
+const char *recomp_load_error(void);         /* why the last recomp_load_library failed */
 bool     recomp_active(void);
 void     recomp_open_profile(const char *path);
 void     recomp_set_export_dir(const char *dir);

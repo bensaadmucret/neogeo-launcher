@@ -53,32 +53,22 @@ jobs:
           files: build/NeoGeoLauncher-*-x86_64.AppImage
 
   windows:
-    # portable Windows package, cross-built with MinGW (tools/build_windows.sh)
+    # portable Windows package, cross-built with MinGW (tools/build_windows.sh) in a Fedora container with the
+    # same packages as the development machine (MinGW GCC, Fedora's SDL2, Rust's windows-gnu target), so the
+    # published package matches the one tested locally
     runs-on: ubuntu-24.04
+    container: fedora:45
     steps:
-      - uses: actions/checkout@v4
-
       - name: Build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake g++ pkg-config mingw-w64 git curl python3
+          dnf install -y --setopt=install_weak_deps=False git cmake make gcc gcc-c++ python3 curl findutils \
+            mingw64-gcc mingw64-gcc-c++ mingw64-SDL2 cargo rust-std-static-x86_64-pc-windows-gnu
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-gnu
-
-      - name: SDL2 for MinGW
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/sdl2.tgz" \
-            https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-devel-2.32.10-mingw.tar.gz
-          tar -xzf "$RUNNER_TEMP/sdl2.tgz" -C "$RUNNER_TEMP"
-          SDL="$RUNNER_TEMP/SDL2-2.32.10/x86_64-w64-mingw32"
-          sed -i "s|^prefix=.*|prefix=$SDL|" "$SDL/lib/pkgconfig/sdl2.pc"
-          echo "NGL_MINGW_ROOT=$SDL" >> "$GITHUB_ENV"
-          echo "PKG_CONFIG_LIBDIR=$SDL/lib/pkgconfig" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
 
       - name: Build package
         run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           if [ "${GITHUB_REF_TYPE}" = tag ] && [ "${GITHUB_REF_NAME}" != "v$(head -n1 VERSION)" ]; then
             echo "tag ${GITHUB_REF_NAME} does not match VERSION $(head -n1 VERSION)" >&2; exit 1
           fi

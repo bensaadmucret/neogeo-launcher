@@ -146,7 +146,7 @@ def build(work, mods, jobs):
         if os.path.exists(obj) and os.path.getmtime(obj) > max(os.path.getmtime(src), hdr_time): return obj
         flags = ['-w', '-DNGL_HOST_TABLE'] if WIN else ['-O1', '-pipe', '-fPIC', '-w']
         r = subprocess.run(CC + flags + ['-c', src, '-o', obj] + inc, capture_output=True, text=True)
-        if r.returncode: raise SystemExit(f'Compilerfehler in {src}:\n{r.stderr[:2000]}')
+        if r.returncode: raise SystemExit(f'compiler error in {os.path.basename(src)}: ' + (r.stderr.strip().splitlines() or ['?'])[-1][:300])
         return obj
     jobs = mem_jobs(srcs, jobs)
     with cf.ThreadPoolExecutor(jobs) as ex: objs = list(ex.map(cc, srcs))
@@ -154,6 +154,8 @@ def build(work, mods, jobs):
     tmp = lib + '.new'               # replace atomically: a running launcher has game.so mapped
     subprocess.run((CC if WIN else ['cc']) + ['-shared', '-o', tmp] + objs, check=True)
     os.replace(tmp, lib)
+    try: os.remove(lib + '.load_error')   # the game's note that an earlier library could not be loaded
+    except OSError: pass
     return lib
 
 def generate(work, prg, loads, misses, a, tag):
@@ -237,6 +239,10 @@ def main():
     cache = os.environ.get('XDG_CACHE_HOME') or os.path.join(os.path.expanduser('~'), '.cache')
     work = a.work or os.path.join(cache, 'neogeo-launcher', 'recomp', did)
     prg = os.path.join(work, 'prg'); os.makedirs(prg, exist_ok=True)
+    try:   # the lock of whoever started us gets our process id: the library sees whether we still run
+        with open(os.path.join(work, '.running'), 'w') as f: f.write(str(os.getpid()))
+    except OSError:
+        pass
     prof = os.path.join(work, 'profile0.txt')
     if a.rebuild_only:   # only rebuild the library from existing generated code
         mods = []
