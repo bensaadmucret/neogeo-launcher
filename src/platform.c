@@ -11,6 +11,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <direct.h>
+#include <fcntl.h>
 #include <io.h>
 #include <mmsystem.h>
 
@@ -92,6 +93,18 @@ void plat_drives(char out[32])
     out[n] = 0;
 }
 
+static void bind_stdio(DWORD which, FILE *f)
+{
+    HANDLE h = GetStdHandle(which);
+    if (!h || h == INVALID_HANDLE_VALUE) return;
+    int no = _fileno(f);
+    if (no >= 0 && (HANDLE)_get_osfhandle(no) == h) return;            /* already connected */
+    int fd = _open_osfhandle((intptr_t)h, _O_TEXT);
+    if (fd < 0) return;
+    if (no < 0) { if (!freopen("NUL", "w", f)) return; no = _fileno(f); }
+    if (no >= 0 && _dup2(fd, no) == 0) setvbuf(f, NULL, f == stderr ? _IONBF : _IOFBF, 4096);
+}
+
 /* portable: everything the launcher writes lives in <exe folder>/user */
 void plat_init(void)
 {
@@ -120,6 +133,11 @@ void plat_init(void)
         slashes(p);
         plat_setenv("HOME", p);
     }
+    /* a GUI program whose output a parent redirected (the library reads --print-id, the translator reads the
+       log): connect the C runtime's stdout/stderr to those handles explicitly, the runtime does not always do
+       it for GUI programs */
+    bind_stdio(STD_OUTPUT_HANDLE, stdout);
+    bind_stdio(STD_ERROR_HANDLE, stderr);
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);   /* no dialogs for empty drives */
     timeBeginPeriod(1);                       /* 1 ms Sleep resolution for the frame timer */
 }
@@ -147,6 +165,8 @@ const char *plat_strcasestr(const char *hay, const char *needle)
 }
 
 struct plat_proc { HANDLE proc, job; };
+static char s_spawn_err[96];
+const char *plat_spawn_error(void) { return s_spawn_err; }
 
 /* quoting for CreateProcess (the rules of CommandLineToArgvW / the C runtime) */
 static void append_arg(wchar_t **cmd, size_t *len, size_t *cap, const char *arg)
@@ -178,7 +198,7 @@ static plat_proc *spawn(const char *const *argv, HANDLE out, int flags)
     size_t len = 0, cap = 0;
     for (int i = 0; argv[i]; i++) append_arg(&cmd, &len, &cap, argv[i]);
     if (!cmd) return NULL;
-    STARTUPINFOW si = { .cb = sizeof si };
+    STARTUPINFOEXW si = { .StartupInfo.cb = sizeof si };
     PROCESS_INFORMATION pi;
     HANDLE nul = INVALID_HANDLE_VALUE;
     if (!out && (flags & PLAT_OUT_NULL)) {
@@ -186,17 +206,32 @@ static plat_proc *spawn(const char *const *argv, HANDLE out, int flags)
         nul = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
         out = nul;
     }
+    /* the child inherits exactly its output handle: with several processes started at the same time
+       (the library's id workers), inheriting every inheritable handle would hand one child the write end
+       of another one's pipe, and that pipe would not end with its own child */
+    LPPROC_THREAD_ATTRIBUTE_LIST attrs = NULL;
     if (out) {
-        si.dwFlags = STARTF_USESTDHANDLES;
-        si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-        si.hStdOutput = si.hStdError = out;
+        si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        si.StartupInfo.hStdInput = NULL;
+        si.StartupInfo.hStdOutput = si.StartupInfo.hStdError = out;
+        SIZE_T n = 0;
+        InitializeProcThreadAttributeList(NULL, 1, 0, &n);
+        attrs = malloc(n);
+        if (attrs && InitializeProcThreadAttributeList(attrs, 1, 0, &n) &&
+            UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &out, sizeof out, NULL, NULL))
+            si.lpAttributeList = attrs;
     }
     DWORD cf = CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED;
+    if (si.lpAttributeList) cf |= EXTENDED_STARTUPINFO_PRESENT;
     if (flags & PLAT_NO_WINDOW) cf |= CREATE_NO_WINDOW;
     if (flags & PLAT_DETACH) cf |= CREATE_NEW_PROCESS_GROUP;
-    BOOL ok = CreateProcessW(NULL, cmd, NULL, NULL, out != NULL, cf, NULL, NULL, &si, &pi);
+    BOOL ok = CreateProcessW(NULL, cmd, NULL, NULL, out != NULL, cf, NULL, NULL, &si.StartupInfo, &pi);
+    DWORD err = ok ? 0 : GetLastError();
     free(cmd);
+    if (si.lpAttributeList) DeleteProcThreadAttributeList(si.lpAttributeList);
+    free(attrs);
     if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
+    if (!ok) snprintf(s_spawn_err, sizeof s_spawn_err, "CreateProcess error %lu", (unsigned long)err);
     if (!ok) return NULL;
     plat_proc *p = calloc(1, sizeof *p);
     p->proc = pi.hProcess;
@@ -333,6 +368,7 @@ const char *plat_strcasestr(const char *hay, const char *needle)
 }
 
 struct plat_proc { pid_t pid; int done, code; };
+const char *plat_spawn_error(void) { return strerror(errno); }
 
 plat_proc *plat_spawn(const char *const *argv, const char *log, int flags)
 {

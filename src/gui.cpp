@@ -18,6 +18,8 @@
 #include "controls_ui.h"
 
 #include <algorithm>
+#include <cstdarg>
+#include <ctime>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -55,6 +57,27 @@ bool exists(const std::string &p) { return ngl::file_exists(p); }
 void mkdirs(const std::string &p) { ngl::make_dirs(p); }
 
 std::string g_exe;     /* this binary */
+
+/* problems the library runs into (id queries, translations) go to <cache>/launcher.log, so they can be
+   checked afterwards - on Windows nobody sees the program's console output */
+void launcher_log(const char *fmt, ...)
+{
+    static std::mutex m;
+    std::lock_guard<std::mutex> lk(m);
+    mkdirs(cache_dir());
+    FILE *f = fopen((cache_dir() + "/launcher.log").c_str(), "a");
+    if (!f) return;
+    time_t t = time(nullptr);
+    char ts[32];
+    strftime(ts, sizeof ts, "%Y-%m-%d %H:%M:%S", localtime(&t));
+    fprintf(f, "%s ", ts);
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(f, fmt, ap);
+    va_end(ap);
+    fputc('\n', f);
+    fclose(f);
+}
 
 /* ---------- settings (settings.h) ------------------------------------------- */
 ngl::Settings g_cfg;
@@ -198,13 +221,16 @@ std::string run_print_id(const std::string &path)
 {
     const char *argv[] = { g_exe.c_str(), path.c_str(), "--print-id", nullptr };
     char *c = plat_capture(argv);
-    if (!c) return "";
-    std::string out = c;
+    if (!c) { launcher_log("id of %s: could not start %s (%s)", path.c_str(), g_exe.c_str(), plat_spawn_error()); return ""; }
+    std::string out = c, raw = c;
     free(c);
     while (!out.empty() && isspace((unsigned char)out.back())) out.pop_back();
     size_t nl = out.rfind('\n');                 /* the id is the last line (logs may precede it) */
     if (nl != std::string::npos) out = out.substr(nl + 1);
-    if (out.empty() || out.find_first_not_of("0123456789abcdef") != std::string::npos) return "";
+    if (out.empty() || out.find_first_not_of("0123456789abcdef") != std::string::npos) {
+        launcher_log("id of %s: unexpected output \"%s\"", path.c_str(), raw.substr(0, 300).c_str());
+        return "";
+    }
     return out;
 }
 
@@ -263,7 +289,10 @@ void start_job(const Game &g)
     mkdirs(dir);
     char buf[2][1100];
     const char *targv[8];
-    if (!ngl_translator_argv(g.path.c_str(), false, buf, targv)) return;
+    if (!ngl_translator_argv(g.path.c_str(), false, buf, targv)) {
+        launcher_log("translation of %s: translator script not found next to %s", g.path.c_str(), g_exe.c_str());
+        return;
+    }
     g_job_lock = dir + "/.running";
     FILE *lf = fopen(g_job_lock.c_str(), "w");
     if (lf) fclose(lf);
@@ -284,7 +313,12 @@ void start_job(const Game &g)
     argv.push_back(nullptr);
     /* own session / job: survives the library, and "Cancel" stops the translator with everything it started */
     g_job = plat_spawn(argv.data(), logp.c_str(), PLAT_DETACH | PLAT_NO_WINDOW);
-    if (!g_job) { remove(g_job_lock.c_str()); return; }
+    if (!g_job) {
+        launcher_log("translation of %s: could not start %s (%s)", g.path.c_str(), argv[0], plat_spawn_error());
+        remove(g_job_lock.c_str());
+        return;
+    }
+    launcher_log("translation of %s started (log: %s)", g.path.c_str(), logp.c_str());
     g_job_path = g.path;
 }
 

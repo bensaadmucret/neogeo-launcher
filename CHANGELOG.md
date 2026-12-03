@@ -4,6 +4,14 @@ The version is kept in `VERSION`, raised for every release and shown in the libr
 `neogeo-launcher --version`. Release tags are `v<version>`; the AppImage is named
 `NeoGeoLauncher-<version>-x86_64.AppImage`.
 
+## 0.10 – 2026-12-03
+
+- Windows: games stayed at "checking" and "queued" because the library got no game ids. Child processes now
+  inherit only their own output handle (several id queries run at the same time), and the program connects
+  its output explicitly to a redirection set up by its caller.
+- The library writes problems with id queries and translations to `launcher.log` in the cache folder
+  (Windows: `user\cache\neogeo-launcher\launcher.log`).
+
 ## 0.9 – 2026-12-02
 
 - Windows version: portable ZIP folder (`NeoGeoLauncher-<version>-windows-x64.zip`) with Python's embeddable

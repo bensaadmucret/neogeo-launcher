@@ -42,6 +42,7 @@ int  plat_poll(plat_proc *p, int *code);       /* 1 = finished (code set), 0 = r
 int  plat_wait(plat_proc *p, int *code);
 void plat_stop(plat_proc *p);                  /* ends the process (and its group / children) */
 void plat_free(plat_proc *p);
+const char *plat_spawn_error(void);           /* why the last plat_spawn/plat_capture failed */
 /* runs argv and returns its stdout (malloc'd, NUL-terminated; stderr discarded), NULL on failure */
 char *plat_capture(const char *const *argv);
 
