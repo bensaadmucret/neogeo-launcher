@@ -45,6 +45,11 @@ Nothing else is needed: Python and the C compiler for the translation come with 
 installs nothing and writes only into its own folder – settings, save states and translated games are kept
 in `user\`. To remove it, delete the folder.
 
+**Updating:** unpack the new version over the old one (same place, replace the files). The `user\` folder
+with your settings, save states and translated games is kept, and the new version takes it over. If games
+should still not show as *native* afterwards, delete `user\cache` – settings and save states stay, the
+translations are made again the next time you play.
+
 ### Linux
 
 64-bit x86 Linux (glibc 2.34 or newer) with OpenGL 3.3.
@@ -63,6 +68,10 @@ up translating a game again):
 
 Settings are kept in `~/.config/neogeo-launcher`, save states in `~/.local/share/neogeo-launcher`, translated
 games in `~/.cache/neogeo-launcher`.
+
+**Updating:** replace the AppImage with the new one; settings, save states and translations are kept. If games
+should still not show as *native* afterwards, delete `~/.cache/neogeo-launcher` – the translations are made
+again the next time you play.
 
 ## How a game becomes native
 
