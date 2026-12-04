@@ -11,6 +11,8 @@ everything generated from them (translated code, caches) stays on your computer.
 
 ![Library](docs/screenshots/library.png)
 
+**[Manual](docs/MANUAL.md)** – menus and where each option is, controls, command line, adding games to Steam.
+
 ## Supported systems
 
 | System | Games | How they play |
@@ -119,6 +121,8 @@ System*.
 - The arcade mode runs at the MVS frame rate of 59.19 Hz (home mode: 59.60 Hz).
 - Not reproduced: the MVS BIOS menus (test mode, coin settings, clock) and its own *how to play* screen; games
   that draw their own explanation screens show them.
+
+For menu details, the command line and Steam see the **[manual](docs/MANUAL.md)**.
 
 ## Known issues
 

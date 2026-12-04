@@ -4,6 +4,13 @@ The version is kept in `VERSION`, raised for every release and shown in the libr
 `neogeo-launcher --version`. Release tags are `v<version>`; the AppImage is named
 `NeoGeoLauncher-<version>-x86_64.AppImage`.
 
+## 0.15 – unreleased
+
+- New `docs/MANUAL.md` (linked from the README, also in both packages): menus and where each option is, controls, the command line, and
+  how to add single games to Steam (Windows, Linux, Steam Deck) or other frontends.
+- Library: opening the game settings of a game that is not translated yet no longer starts a translation
+  outside the queue (the soft DIP query started one).
+
 ## 0.14 – 2026-12-04
 
 - **Arcade mode (MVS)** for cartridges, globally (*Settings → Cartridge system*) or per game (*Game settings →

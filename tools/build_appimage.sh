@@ -47,7 +47,7 @@ mkdir -p "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/256x2
 cp "$ROOT/packaging/neogeo-launcher.desktop" "$APPDIR/usr/share/applications/"
 cp "$ROOT/packaging/neogeo-launcher.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/"
 DOC="$APPDIR/usr/share/doc/neogeo-launcher"
-cp "$ROOT/README.md" "$DOC/"
+cp "$ROOT/README.md" "$ROOT/docs/MANUAL.md" "$DOC/"
 [ -f "$ROOT/LICENSE" ] && cp "$ROOT/LICENSE" "$DOC/"
 notice() { [ -f "$2" ] && cp "$2" "$DOC/$1" || { echo "missing licence file: $2" >&2; exit 1; }; }
 notice neogeorecomp-LICENSE "$ROOT/third_party/neogeorecomp/LICENSE"

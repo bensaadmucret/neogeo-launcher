@@ -514,6 +514,9 @@ int main(int argc, char **argv)
         return 0;
     }
     }
+    /* only a game that is played translates and learns; queries (--print-dips from the library's game settings,
+       --print-id, exports) must not start a translation outside the library's queue */
+    if (print_id || print_dips || extract_dir || profile_path || export_neo) auto_recomp = false;
     if (!recomp_lib && !force_interp) {   /* look for the game library in the cache */
         uint32_t game_id = cart ? cart_id() : disc_id();
         const char *xdg = getenv("XDG_CACHE_HOME"), *home = getenv("HOME");

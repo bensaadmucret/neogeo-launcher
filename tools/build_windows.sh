@@ -82,6 +82,7 @@ python3 -c "import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv
 
 # licences
 cp "$ROOT/LICENSE" "$PKG/licenses/neogeo-launcher-LICENSE.txt"
+cp "$ROOT/README.md" "$ROOT/docs/MANUAL.md" "$PKG/"   # read me and manual next to the program
 cp "$PKG/python/LICENSE.txt" "$PKG/licenses/python-LICENSE.txt"
 cp "$DEPS/tinycc/COPYING" "$PKG/licenses/tinycc-COPYING-LGPL-2.1.txt"
 for d in mingw64-SDL2 mingw64-sdl2-compat mingw64-SDL3; do
