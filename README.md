@@ -87,9 +87,32 @@ Every game is translated **once**; nothing has to be done by hand:
 
 *Translate all games* in the main menu translates the whole library in advance, one game after the other.
 A game's options offer *Retranslate* and *Play in interpreter*. If a translation fails, the game is marked
-*failed* and its options show why; it keeps playing in the interpreter. On Windows a virus scanner may remove
-or block the translated game library (a DLL built on your computer) – in that case allow the launcher's
-folder in the scanner and choose *Translate again*.
+*failed* and its options show why; it keeps playing in the interpreter (see [Known issues](#known-issues)).
+
+## Known issues
+
+- **Windows: very deep launcher folders.** Translated games keep their files about 75 characters below the
+  launcher folder, and the bundled C compiler cannot use paths longer than 260 characters. A launcher folder
+  path longer than about 185 characters therefore makes translations fail. Use a short folder such as
+  `C:\Games\NeoGeoLauncher`.
+- **Windows: virus scanners.** A scanner may remove or block the game library that a translation builds on your
+  computer. The game then plays in the interpreter and is marked *failed*. Allow the launcher's folder in the
+  scanner and choose *Translate again*.
+- **Windows has had less testing than Linux.** This applies above all to graphics drivers, shaders, gamepads
+  and sound. Please report any problems you find.
+- **Arcade sticks and other controllers that SDL does not recognise** may not be detected as gamepads.
+- **Not supported:** Windows on ARM, 32-bit systems, macOS and Android.
+
+### Reporting a problem
+
+Please open an issue and include:
+
+- your system (Windows or Linux) and the launcher version (shown in the library's title line)
+- the game, and its status and *Error* line from the game's options
+- `launcher.log` from the cache folder. On Windows that is `user\cache\neogeo-launcher`, on Linux
+  `~/.cache/neogeo-launcher`.
+- if a translation failed, the game's `recomp\<id>\recomp.log` from the same folder
+- on Windows, the launcher folder's full path (you may replace your user name)
 
 ## Interpreter, static recompilation and emulators
 

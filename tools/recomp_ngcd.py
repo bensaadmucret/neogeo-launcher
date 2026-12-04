@@ -36,6 +36,11 @@ RECOMP = os.path.join(BIN, 'm68krecomp' + EXE)
 import shutil as _sh
 if WIN:
     CC = [os.path.join(ROOT, 'tcc', 'tcc.exe')]
+    try:   # a crashing helper must end with an error code, not wait for a click on a Windows error dialog
+        import ctypes   # (inherited by every program started from here)
+        ctypes.windll.kernel32.SetErrorMode(0x0001 | 0x0002 | 0x8000)   # FAILCRITICALERRORS|NOGPFAULTERRORBOX|NOOPENFILEERRORBOX
+    except Exception:
+        pass
 else:
     CC = ['ccache', 'cc'] if _sh.which('ccache') and not os.environ.get('NGL_NO_CCACHE') else ['cc']
 try:                              # older translators do not know --xref
@@ -145,14 +150,36 @@ def build(work, mods, jobs):
         obj = src[:-2] + '.o'
         if os.path.exists(obj) and os.path.getmtime(obj) > max(os.path.getmtime(src), hdr_time): return obj
         flags = ['-w', '-DNGL_HOST_TABLE'] if WIN else ['-O1', '-pipe', '-fPIC', '-w']
-        r = subprocess.run(CC + flags + ['-c', src, '-o', obj] + inc, capture_output=True, text=True)
-        if r.returncode: raise SystemExit(f'compiler error in {os.path.basename(src)}: ' + (r.stderr.strip().splitlines() or ['?'])[-1][:300])
+        for attempt in range(3):
+            if attempt == 2: serial.acquire()   # last try: one retrying compiler at a time
+            try:
+                r = subprocess.run(CC + flags + ['-c', src, '-o', obj] + inc, capture_output=True, text=True)
+            finally:
+                if attempt == 2: serial.release()
+            # a compiler that crashed (no message, or an exception code as exit status) is tried again;
+            # a real error in the source is reported at once
+            crashed = r.returncode and (not r.stderr.strip() or r.returncode < 0 or r.returncode >= 0xC0000000)
+            if not crashed: break
+            print(f'    compiler crashed on {os.path.basename(src)} (exit {r.returncode:#x}), retrying', flush=True)
+        if r.returncode: raise SystemExit(f'compiler error in {os.path.basename(src)}: ' + (r.stderr.strip().splitlines() or [f'exit code {r.returncode:#x}'])[-1][:300])
         return obj
     jobs = mem_jobs(srcs, jobs)
+    import threading
+    serial = threading.Semaphore(1)
     with cf.ThreadPoolExecutor(jobs) as ex: objs = list(ex.map(cc, srcs))
     lib = os.path.join(work, 'game.so')
     tmp = lib + '.new'               # replace atomically: a running launcher has game.so mapped
-    subprocess.run((CC if WIN else ['cc']) + ['-shared', '-o', tmp] + objs, check=True)
+    if WIN:
+        # Windows limits a command line to 32767 characters; big games have thousands of object files, so
+        # TinyCC reads the list from a response file (forward slashes: backslashes would be escapes there)
+        rsp = os.path.join(gen, 'objects.rsp')
+        with open(rsp, 'w') as f:
+            for o in objs: f.write('"' + o.replace('\\', '/') + '"\n')
+        r = subprocess.run(CC + ['-shared', '-o', tmp, '@' + rsp], capture_output=True, text=True)
+        if r.returncode:
+            raise SystemExit('linker error: ' + ((r.stderr or r.stdout).strip().splitlines() or ['?'])[-1][:300])
+    else:
+        subprocess.run(['cc', '-shared', '-o', tmp] + objs, check=True)
     os.replace(tmp, lib)
     try: os.remove(lib + '.load_error')   # the game's note that an earlier library could not be loaded
     except OSError: pass

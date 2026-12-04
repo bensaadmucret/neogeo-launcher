@@ -138,7 +138,9 @@ void plat_init(void)
        it for GUI programs */
     bind_stdio(STD_OUTPUT_HANDLE, stdout);
     bind_stdio(STD_ERROR_HANDLE, stderr);
-    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);   /* no dialogs for empty drives */
+    /* no dialogs for empty drives, and a crashing child (translator, compiler) ends with an error code instead
+       of waiting for a click on Windows' error report dialog; inherited by every process started from here */
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX | SEM_NOGPFAULTERRORBOX);
     timeBeginPeriod(1);                       /* 1 ms Sleep resolution for the frame timer */
 }
 

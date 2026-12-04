@@ -4,6 +4,15 @@ The version is kept in `VERSION`, raised for every release and shown in the libr
 `neogeo-launcher --version`. Release tags are `v<version>`; the AppImage is named
 `NeoGeoLauncher-<version>-x86_64.AppImage`.
 
+## 0.13 – 2026-12-04
+
+- Windows: big games failed with "FileNotFoundError: [WinError 206]" – the command that links the game library
+  listed every object file and exceeded Windows' limit of 32767 characters (13 of 206 games with a launcher
+  folder under `C:\Users\<name>\Downloads`, more with deeper folders). The object list now goes through a
+  response file.
+- Windows: a crashing helper program no longer waits for a click on Windows' error report dialog, and a
+  compiler crash (as opposed to an error in the source) is retried up to two times.
+
 ## 0.12 – 2026-12-03
 
 - Library: a translation lock left behind by an interrupted translation (computer switched off, crash) kept the
