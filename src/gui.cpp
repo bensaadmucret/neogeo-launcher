@@ -643,6 +643,12 @@ void settings_page()
         rows.push_back(neoui::header("GAMES"));
         rows.push_back(neoui::choice("DEFAULT REGION", { "JAPAN", "USA", "EUROPE" }, []() { return g_cfg.region; },
                                      [](int v) { g_cfg.region = v; save_settings(); }, "language, texts and censorship; per game in the game options"));
+        rows.push_back(neoui::choice("CARTRIDGE SYSTEM", { "HOME (AES)", "ARCADE (MVS)" }, []() { return g_cfg.mvs ? 1 : 0; },
+                                     [](int v) { g_cfg.mvs = v != 0; save_settings(); },
+                                     "arcade: coins, credits, attract mode and title as on an arcade board; per game in the game options"));
+        rows.push_back(neoui::choice("FREE PLAY (ARCADE)", { "OFF", "ON" }, []() { return g_cfg.free_play ? 1 : 0; },
+                                     [](int v) { g_cfg.free_play = v != 0; save_settings(); },
+                                     "on: START begins a game; off: insert coins first (COIN, or SELECT)"));
         rows.push_back(neoui::number("WINDOW SCALE", []() { return std::to_string(g_cfg.scale) + "X"; },
                                      [](int d) { g_cfg.scale = std::clamp(g_cfg.scale + d, 1, 8); save_settings(); }));
         rows.push_back(neoui::choice("START FULLSCREEN", { "OFF", "ON" }, []() { return g_cfg.fullscreen ? 1 : 0; },
@@ -703,6 +709,10 @@ void game_settings_page(const std::string &path)
         std::vector<Row> rows;
         rows.push_back(neoui::choice("REGION", { "DEFAULT", "JAPAN", "USA", "EUROPE" }, [gs]() { return gs->region + 1; },
                                      [g, gs](int v) { gs->region = v - 1; save_game_settings(g, *gs); }, "language, texts and censorship"));
+        if (g.sys == Sys::AES)
+            rows.push_back(neoui::choice("SYSTEM", { "DEFAULT", "HOME (AES)", "ARCADE (MVS)" }, [gs]() { return gs->system + 1; },
+                                         [g, gs](int v) { gs->system = v - 1; save_game_settings(g, *gs); },
+                                         "home console or arcade board (coins, credits, attract mode)"));
         if (di->opts.empty() && di->counts.empty()) rows.push_back(neoui::header("NO SOFT DIP SETTINGS"));
         for (auto &c : di->counts) {
             DipCount cc = c;
@@ -764,7 +774,7 @@ void game_options_page(const std::string &path)
         Game g = game_copy(path);
         std::vector<Row> rows;
         rows.push_back(neoui::action("PLAY", [path]() { play(path, false); }));
-        rows.push_back(neoui::page_row("GAME SETTINGS", [path]() { game_settings_page(path); }, "region and soft DIPs"));
+        rows.push_back(neoui::page_row("GAME SETTINGS", [path]() { game_settings_page(path); }, "region, system and soft DIPs"));
         rows.push_back(neoui::choice("FAVOURITE", { "NO", "YES" }, [g]() { return g.favourite ? 1 : 0; }, [path](int v) {
             Game gg = game_copy(path);
             GameSettings gs = load_game_settings(gg);

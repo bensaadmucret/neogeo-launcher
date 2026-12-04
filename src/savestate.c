@@ -15,6 +15,7 @@
 
 #define STATE_MAGIC   "NGLSTATE"
 #define STATE_VERSION 1u
+#define STATE_ARCADE  0x100u   /* added to the version: saved in arcade mode (its layout has the MVS part) */
 
 struct ngstate {
     uint8_t *buf;
@@ -210,7 +211,7 @@ bool state_save(const char *path)
     FileHeader h;
     memset(&h, 0, sizeof h);
     memcpy(h.magic, STATE_MAGIC, 8);
-    h.version = STATE_VERSION;
+    h.version = STATE_VERSION | (ngl_mvs ? STATE_ARCADE : 0);
     h.game_id = s_game_id;
     h.time = (uint64_t)time(NULL);
     h.frame = ng->frame;
@@ -227,7 +228,11 @@ static bool read_header(FILE *f, FileHeader *h)
 {
     if (fread(h, sizeof *h, 1, f) != 1) { set_error("empty slot"); return false; }
     if (memcmp(h->magic, STATE_MAGIC, 8)) { set_error("not a save state"); return false; }
-    if (h->version != STATE_VERSION) { set_error("state from another version"); return false; }
+    if ((h->version & ~STATE_ARCADE) != STATE_VERSION) { set_error("state from another version"); return false; }
+    if (!(h->version & STATE_ARCADE) != !ngl_mvs) {
+        set_error(ngl_mvs ? "state of the home mode (AES)" : "state of the arcade mode (MVS)");
+        return false;
+    }
     if (h->game_id != s_game_id) { set_error("state of another game"); return false; }
     return true;
 }

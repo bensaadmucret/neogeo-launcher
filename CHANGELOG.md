@@ -4,6 +4,18 @@ The version is kept in `VERSION`, raised for every release and shown in the libr
 `neogeo-launcher --version`. Release tags are `v<version>`; the AppImage is named
 `NeoGeoLauncher-<version>-x86_64.AppImage`.
 
+## 0.14 – 2026-12-04
+
+- **Arcade mode (MVS)** for cartridges, globally (*Settings → Cartridge system*) or per game (*Game settings →
+  System*): coins and credits, attract mode with *insert coin*, title screen with the start countdown, credits
+  for continues, the game's backup data (high scores) kept per game, the MVS frame rate of 59.19 Hz. Free play
+  is on by default. New *Coin* button per player (keys 5 and 6); in arcade mode *Select* inserts coins too.
+  Follows the MVS BIOS (backup memory, its write protection, watchdog); without these some games showed an
+  "original SNK boards only" warning. Checked with the 25 most played games; home mode and Neo Geo CD
+  behave exactly as before.
+- Save states remember the mode: a state of the other mode is refused with a clear message.
+- README: table of the supported systems (AES, MVS, Neo Geo CD) and a section on home and arcade mode.
+
 ## 0.13 – 2026-12-04
 
 - Windows: big games failed with "FileNotFoundError: [WinError 206]" – the command that links the game library

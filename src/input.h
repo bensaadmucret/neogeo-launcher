@@ -11,7 +11,7 @@ extern "C" {
 
 /* the combinations come last, so settings files written before them stay valid */
 enum { NGI_UP, NGI_DOWN, NGI_LEFT, NGI_RIGHT, NGI_A, NGI_B, NGI_C, NGI_D, NGI_START, NGI_SELECT,
-       NGI_AB, NGI_CD, NGI_BC, NGI_ABC, NGI_COUNT };
+       NGI_AB, NGI_CD, NGI_BC, NGI_ABC, NGI_COIN, NGI_COUNT };   /* COIN: arcade mode */
 
 /* gamepad bindings: an SDL_GameControllerButton, or one of these for the analog triggers */
 enum { NGI_PAD_NONE = -1, NGI_PAD_LT = 100, NGI_PAD_RT = 101 };

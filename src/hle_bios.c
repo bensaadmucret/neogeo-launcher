@@ -41,6 +41,23 @@
 #define BIOS_CRDNGH       0x10FDCE   /* NGH number of the game */
 #define BIOS_CRDFILE      0x10FDD0   /* sub-number (byte, 0-15) or bit mask after "search" */
 #define BIOS_STATCURNT_RAW 0x10FEDC
+#define BIOS_CREDIT_DEC   0x10FDB0   /* MVS: credits a game asks for, P1-P4 (BCD) */
+#define BIOS_COMP_TIMER   0x10FDDA   /* MVS: game start compulsion, seconds (BCD) and frames */
+#define BIOS_TITLE_SHOWN  0x10FEC5   /* MVS: the demo already ended for credits ($BC5), no second switch */
+#define SRAM_CREDITS      0x0034     /* MVS backup RAM: credits (BCD, one counter for both players) */
+#define SRAM_COIN1        0x003A     /* coins needed / credits given, slot 1; slot 2 at $3C */
+#define SRAM_NO_COMPULSION 0x0043    /* 1 = game start compulsion off */
+#define SRAM_COMPULSION   0x0044     /* compulsion time: seconds (BCD), frames */
+
+/* game entry points in the cartridge header */
+#define GAME_USER         0x122
+#define GAME_PLAYER_START 0x128
+#define GAME_DEMO_END     0x12E
+#define GAME_COIN_SOUND   0x134
+/* return addresses in the BIOS area for game routines the HLE calls (handled in hle_instr_hook) */
+#define HLE_RET_PLAYER_START 0xC0FF00
+#define HLE_RET_DEMO_END     0xC0FF06
+#define HLE_RET_COIN_SOUND   0xC0FF0C
 
 #define RAM(a) ng->ram[(a) & 0x1FFFFF]
 
@@ -64,6 +81,7 @@ static void cdda_mailbox_init(void)
 /* ---------- helpers ------------------------------------------------------ */
 static void hle_restart(void);
 static void hle_boot_cart(bool reset_cpu);
+static uint8_t bcd(int v);
 
 static void do_rts(void)
 {
@@ -431,6 +449,220 @@ static bool load_ipl(void)
     return true;
 }
 
+/* ---------- arcade mode (MVS) ---------------------------------------------------
+ * Follows the MVS BIOS sp-s2 (read with the disassembler, docs/bios-hle.md "MVS"): credits in backup RAM
+ * $D00034, coins counted by SYSTEM_IO, start only with credits (or free play), a coin during the demo ends it
+ * and shows the title (USER request 3) with the game start compulsion timer, the game's backup data (header
+ * $10E pointer, $112 size) is restored at boot and saved at SYSTEM_RETURN. One cartridge slot, no BIOS menus,
+ * no memory card handling of the MVS BIOS, no SYSTEM_HOW_TO_PLAY screen. */
+static uint8_t mvs_delay;        /* $10FEE1: frames after a USER call before starts and coins count ($BE1) */
+static uint8_t mvs_forced;       /* compulsion timer started the game ($BE0) */
+static uint8_t mvs_coin_sounds;  /* coins whose COIN_SOUND is still due ($BE2) */
+static uint8_t mvs_prev_coin;
+static uint8_t mvs_coin_count[2];/* coins inserted towards the next credit, per slot */
+static uint8_t mvs_game_started; /* BIOS state 3 ($10FD81): PLAYER_START or CREDIT_DOWN went through */
+static uint8_t mvs_slot[0x10000];/* the slot's backup data as the backup RAM keeps it (and the file on disk) */
+static uint32_t mvs_slot_size;   /* 0 = none yet */
+static bool mvs_warm;            /* next boot is a watchdog reset: backup RAM and credits stay */
+static unsigned wd_lines;        /* raster lines since the 68000 last wrote $300001 */
+
+static uint8_t bcd_add(uint8_t a, uint8_t b)   /* BCD, saturates at 99 like the BIOS */
+{
+    int v = (a >> 4) * 10 + (a & 15) + (b >> 4) * 10 + (b & 15);
+    return v > 99 ? 0x99 : bcd(v);
+}
+static uint8_t bcd_sub(uint8_t a, uint8_t b, bool *borrow)
+{
+    int v = (a >> 4) * 10 + (a & 15) - ((b >> 4) * 10 + (b & 15));
+    if (borrow) *borrow = v < 0;
+    return v < 0 ? 0 : bcd(v);
+}
+
+static void mvs_backup_path(char *out, size_t n)
+{
+    snprintf(out, n, "%s/mvs/%s.bin", ng->save_dir, ngl_game_name[0] ? ngl_game_name : "game");
+}
+
+/* the game's backup data in work RAM: pointer at $10E, size at $112 (BIOS $C12350/$C12442) */
+static bool mvs_backup_area(uint32_t *addr, uint32_t *size)
+{
+    *addr = rd32(&ng->ram[0x10E]) & 0xFFFFFF;
+    *size = rd16(&ng->ram[0x112]);
+    return *size && *addr >= 0x100000 && *addr + *size <= 0x110000;
+}
+
+/* BIOS $C12322 copies it to the slot's backup RAM at every SYSTEM_RETURN (the game may do it itself, e.g.
+   kof97 $AE1C before it waits for the watchdog). Here: the copy in mvs_slot, and a file per game (written
+   only when it changed). */
+static void mvs_save_backup(void)
+{
+    uint32_t a, n;
+    if (!mvs_backup_area(&a, &n)) return;
+    memcpy(mvs_slot, &ng->ram[a & 0x1FFFFF], n);
+    mvs_slot_size = n;
+    if (!ng->save_dir[0]) return;
+    char p[700];
+    mvs_backup_path(p, sizeof p);
+    static uint8_t old[0x10000];
+    FILE *f = fopen(p, "rb");
+    if (f) {
+        size_t got = fread(old, 1, sizeof old, f);
+        fclose(f);
+        if (got == n && !memcmp(old, mvs_slot, n)) return;
+    }
+    plat_mkdir(ng->save_dir);
+    char d[620]; snprintf(d, sizeof d, "%s/mvs", ng->save_dir); plat_mkdir(d);
+    char tmp[720]; snprintf(tmp, sizeof tmp, "%s.tmp", p);
+    f = fopen(tmp, "wb");
+    if (!f) return;
+    bool ok = fwrite(mvs_slot, 1, n, f) == n;
+    ok = fclose(f) == 0 && ok;
+    if (ok && plat_rename(tmp, p) == 0) { if (ng->trace) port_log("MVS: backup data saved (%u bytes)\n", n); }
+    else remove(tmp);
+}
+
+/* BIOS $C1241E: restore it when the slot starts; false if there is none yet (the game then gets USER request
+   0, which initialises it, as on a fresh MVS) */
+static bool mvs_load_backup(void)
+{
+    uint32_t a, n;
+    if (!mvs_backup_area(&a, &n)) return false;
+    if (mvs_slot_size != n && ng->save_dir[0]) {   /* first start of this session: from the file */
+        char p[700];
+        mvs_backup_path(p, sizeof p);
+        FILE *f = fopen(p, "rb");
+        if (f) {
+            size_t got = fread(mvs_slot, 1, sizeof mvs_slot, f);
+            fclose(f);
+            if (got == n) mvs_slot_size = n;
+            else port_log("MVS: %s has %zu bytes, the game expects %u - ignored\n", p, got, n);
+        }
+    }
+    if (mvs_slot_size != n) return false;
+    memcpy(&ng->ram[a & 0x1FFFFF], mvs_slot, n);
+    return true;
+}
+
+/* backup RAM after the BIOS's factory initialisation ($C12606): signature, coin settings from $C1F000 (slot 1:
+   1 coin 1 credit, slot 2: 1 coin 2 credits, compulsion 30 s), no credits */
+static void mvs_init_sram(void)
+{
+    static const uint8_t defaults[13] = { 1, 1, 1, 2, 1, 1, 1, 3, 0, 0, 0x30, 0x3B, 0 };
+    memset(ngl_sram, 0, sizeof ngl_sram);
+    memcpy(&ngl_sram[0x10], "BACKUP RAM OK !\x80", 16);
+    memcpy(&ngl_sram[SRAM_COIN1], defaults, sizeof defaults);
+    mvs_coin_count[0] = mvs_coin_count[1] = 0;
+}
+
+/* arcade mode: the watchdog resets the board when the 68000 has not written $300001 for 8 frames (3244030
+   master clocks, as in Geolith: 2112 lines). The backup RAM keeps the slot's data and the credits; the BIOS
+   then starts the game without USER request 0. Geolith resets the same way. The HLE BIOS kicks it where the
+   BIOS writes $300001 (VBlank $C1164E, SYSTEM_RETURN $C112EA). Home mode: no watchdog (unchanged). */
+void hle_watchdog_kick(void) { wd_lines = 0; }
+
+bool hle_watchdog_line(void)
+{
+    if (!ngl_mvs || ng->sys != SYS_AES || ++wd_lines < 8 * LINES_PER_FRAME) return false;
+    wd_lines = 0;
+    port_log("MVS: watchdog reset (frame %llu)\n", (unsigned long long)ng->frame);
+    mvs_save_backup();
+    mvs_warm = true;
+    hle_boot_cart(true);
+    return true;
+}
+
+static bool mvs_credits(void) { return ngl_sram[SRAM_CREDITS] || ngl_sram[SRAM_CREDITS + 1]; }
+
+/* coins ($C12768/$C128A6): each slot counts coins up to its "coins needed" and then adds its credits; the
+   compulsion timer restarts and COIN_SOUND is due once per coin. Free play counts coins as well. */
+static void mvs_coins(void)
+{
+    uint8_t now = ngl_in_coin & 3, pressed = (uint8_t)(now & ~mvs_prev_coin);
+    mvs_prev_coin = now;
+    for (int k = 0; k < 2; k++) {
+        if (!(pressed & (1 << k))) continue;
+        const uint8_t *set = &ngl_sram[SRAM_COIN1 + 2 * k];
+        if (++mvs_coin_count[k] >= set[0]) {
+            mvs_coin_count[k] = 0;
+            ngl_sram[SRAM_CREDITS] = bcd_add(ngl_sram[SRAM_CREDITS], set[1]);
+        }
+        RAM(BIOS_COMP_TIMER) = ngl_sram[SRAM_COMPULSION];
+        RAM(BIOS_COMP_TIMER + 1) = ngl_sram[SRAM_COMPULSION + 1];
+        mvs_coin_sounds++;
+        if (ng->trace) port_log("MVS: coin %d, credits %02x (frame %llu)\n", k + 1, ngl_sram[SRAM_CREDITS], (unsigned long long)ng->frame);
+    }
+}
+
+/* which players may start ($C1177A): bit 0 P1, bit 1 P2. On the title P2's start begins a game for two;
+   without free play the credits must cover it. */
+static uint8_t mvs_start_filter(uint8_t want)
+{
+    static const uint8_t need[4] = { 2, 1, 1, 2 }, grant[8] = { 3, 1, 2, 3, 0, 0, 0, 0 };
+    int i = want & 3;
+    if (!i) return 0;
+    if ((i & 2) && RAM(BIOS_USER_MODE) == 1) i = 0;
+    if (!ngl_free_play && ngl_sram[SRAM_CREDITS] < need[i]) i += 4;
+    return grant[i];
+}
+
+/* after PLAYER_START ($C11756/$C12912): one credit per started player, unless free play */
+static void mvs_after_player_start(void)
+{
+    uint8_t f = RAM(BIOS_START_FLAG);
+    if (!(f & 0x0F)) return;
+    mvs_delay = 1;
+    mvs_game_started = 1;
+    RAM(BIOS_COMP_TIMER) = RAM(BIOS_COMP_TIMER + 1) = 0;
+    mvs_forced = 0;
+    if (!ngl_free_play)
+        for (int p = 0; p < 2; p++)
+            if (f & (1 << p)) ngl_sram[SRAM_CREDITS] = bcd_sub(ngl_sram[SRAM_CREDITS], 1, NULL);
+    ngl_sram_locked = true;   /* $C12912 ends with $C121C6 */
+}
+
+/* CREDIT_CHECK ($C117CE): clears the request of a player the credits do not cover. Free play: unchanged. */
+static void mvs_credit_check(void)
+{
+    RAM(BIOS_CREDIT_DEC + 2) = RAM(BIOS_CREDIT_DEC + 3) = 0;
+    if (ngl_free_play) return;
+    uint8_t c = ngl_sram[SRAM_CREDITS];
+    bool borrow;
+    if (RAM(BIOS_USER_MODE) == 1 && !RAM(BIOS_CREDIT_DEC)) {   /* title: P2 alone asks for a game for two */
+        uint8_t d = bcd_add(RAM(BIOS_CREDIT_DEC + 1), RAM(BIOS_CREDIT_DEC + 1));
+        bcd_sub(c, d, &borrow);
+        if (borrow) RAM(BIOS_CREDIT_DEC + 1) = 0;
+        return;
+    }
+    for (int p = 0; p < 2; p++) {
+        c = bcd_sub(c, RAM(BIOS_CREDIT_DEC + p), &borrow);
+        if (borrow) RAM(BIOS_CREDIT_DEC + p) = 0;
+    }
+}
+
+/* CREDIT_DOWN ($C11820/$C1299A): subtracts the requested credits (not with free play) */
+static void mvs_credit_down(void)
+{
+    if (ng->trace) port_log("HLE MVS: CREDIT_DOWN %02x/%02x credits %02x (frame %llu)\n", RAM(BIOS_CREDIT_DEC),
+                            RAM(BIOS_CREDIT_DEC + 1), ngl_sram[SRAM_CREDITS], (unsigned long long)ng->frame);
+    mvs_forced = 0;
+    mvs_game_started = 1;
+    ngl_sram_locked = true;   /* $C1299A ends with $C121C6 */
+    if (ngl_free_play) return;
+    for (int p = 0; p < 2; p++)
+        if (RAM(BIOS_CREDIT_DEC + p))
+            ngl_sram[SRAM_CREDITS] = bcd_sub(ngl_sram[SRAM_CREDITS], RAM(BIOS_CREDIT_DEC + p), NULL);
+}
+
+/* calls a game routine from inside a BIOS call: it returns to ret (an HLE address), which finishes the BIOS
+   call; the stack still holds the caller's return address for the final RTS */
+static void call_game(uint32_t entry, uint32_t ret)
+{
+    uint32_t sp = m68k_get_reg(NULL, M68K_REG_A7) - 4;
+    bus_write32(sp, ret);
+    m68k_set_reg(M68K_REG_A7, sp);
+    m68k_set_reg(M68K_REG_PC, entry);
+}
+
 /* ---------- input (SYSTEM_IO) ----------------------------------------------- */
 static void update_player(int p, uint8_t cur)
 {
@@ -449,19 +681,82 @@ static void update_player(int p, uint8_t cur)
     prev_in[p] = cur;
 }
 
-static bool system_io(void)
+/* controllers and start/select (first half of SYSTEM_IO); arcade mode: coins as well */
+static void read_inputs(void)
 {
     update_player(0, ng->in_p1);
     update_player(1, ng->in_p2);
     uint8_t st = ng->in_status;
+    if (ngl_mvs) st &= ST_P1START | ST_P2START;   /* an MVS has no select buttons */
     uint8_t old = RAM(BIOS_STATCURNT_RAW);
     RAM(BIOS_STATCURNT) = st;
     RAM(BIOS_STATCHANGE) = (uint8_t)(st & ~old);
     RAM(BIOS_STATCURNT_RAW) = st;
+    if (ngl_mvs) {
+        mvs_coins();
+        /* $C126B4 unlocks the backup RAM for the credits and locks it again at the end ($C121C6). Games depend
+           on it: kof95/kof97 init their backup data in USER request 0, and a write to $D00100 that would show
+           the "original SNK boards only" warning lands only after the BIOS VBlank locked the RAM again. */
+        ngl_sram_locked = true;
+    }
+}
 
+/* arcade mode, second half of SYSTEM_IO ($C11696): starts, the compulsion timer and the switch from the demo
+   to the title. Returns true if it jumped to a game routine (which returns to the HLE). */
+static bool mvs_system_io_tail(void)
+{
+    if (mvs_delay) { mvs_delay--; return false; }
+    if (!(RAM(BIOS_SYSTEM_MODE) & 0x80)) return false;
+    uint8_t mode = RAM(BIOS_USER_MODE);
+    if (mode) {
+        uint8_t ch = RAM(BIOS_STATCHANGE), want = (uint8_t)((ch & ST_P1START ? 1 : 0) | (ch & ST_P2START ? 2 : 0));
+        if (!want && mode == 1 && mvs_credits() && !ngl_sram[SRAM_NO_COMPULSION] && RAM(BIOS_COMP_TIMER)) {
+            /* title: count the compulsion time down (BCD seconds, 60 frames each); at 0 the game starts */
+            if ((int8_t)--RAM(BIOS_COMP_TIMER + 1) < 0) {
+                RAM(BIOS_COMP_TIMER + 1) = 0x3B;
+                RAM(BIOS_COMP_TIMER) = bcd_sub(RAM(BIOS_COMP_TIMER), 1, NULL);
+                if (!RAM(BIOS_COMP_TIMER)) { mvs_forced = 1; want = ngl_sram[SRAM_CREDITS] ? 1 : 2; }
+            }
+        }
+        if (want) {
+            uint8_t f = mvs_start_filter(want);
+            RAM(BIOS_START_FLAG) = f;
+            if (f) {
+                if (ng->trace) port_log("HLE MVS: PLAYER_START flag=%d mode=%d credits=%02x (frame %llu)\n", f, mode,
+                                        ngl_sram[SRAM_CREDITS], (unsigned long long)ng->frame);
+                call_game(GAME_PLAYER_START, HLE_RET_PLAYER_START);
+                return true;
+            }
+        }
+    }
+    /* a coin during the demo ($C1183C): DEMO_END, then the title (USER request 3) */
+    if (mode == 1 && !mvs_forced && mvs_credits() && !RAM(BIOS_TITLE_SHOWN) && !ngl_sram[SRAM_NO_COMPULSION]) {
+        if (ng->trace) port_log("HLE MVS: coin in the demo -> DEMO_END, title (frame %llu)\n", (unsigned long long)ng->frame);
+        RAM(BIOS_TITLE_SHOWN) = 1;
+        call_game(GAME_DEMO_END, HLE_RET_DEMO_END);
+        return true;
+    }
+    return false;
+}
+
+/* arcade mode SYSTEM_IO: COIN_SOUND for a coin first ($C129D4), then the tail */
+static bool mvs_system_io(void)
+{
+    read_inputs();
+    if (!mvs_delay && RAM(BIOS_USER_MODE) && mvs_coin_sounds) {
+        mvs_coin_sounds--;
+        call_game(GAME_COIN_SOUND, HLE_RET_COIN_SOUND);
+        return true;
+    }
+    return mvs_system_io_tail();
+}
+
+static bool system_io(void)
+{
+    read_inputs();
     /* Home system (no coins): start calls PLAYER_START - always in title/demo, in game only for players not
        currently playing (join/continue). */
-    uint8_t pressed = (uint8_t)(st & ~old);
+    uint8_t pressed = RAM(BIOS_STATCHANGE);
     uint8_t mode = RAM(BIOS_USER_MODE);
     uint8_t flag = 0;
     if ((pressed & ST_P1START) && (mode != 2 || RAM(BIOS_PLAYER_MOD1) != 1)) flag |= 1;
@@ -737,6 +1032,35 @@ void hle_print_dips(void)
 
 /* ---------- Instruction-Hook ------------------------------------------------ */
 /* diagnostics: NGL_PCTRACE=1 remembers the last 64 instruction addresses (printed on exception/breakpoint) */
+/* SYSTEM_RETURN: back to the title/demo (user mode 1). Home system: request 2. Arcade mode ($C112D2 and the
+   BIOS states 2/3/6): save the game's backup data, the title (request 3) while there are credits, else the
+   demo (2); starts count again after 10 frames. After a game (state 3) the title may come again and the
+   compulsion timer restarts; after DEMO_END (state 6) the timer keeps running from the coin. */
+static void system_return(void)
+{
+    wr32(&ng->ram[0x10FDBE & 0x1FFFFF], 0x10FF00);   /* reset the MESS_OUT buffer */
+    RAM(0x10FDC2) = 0;
+    for (int i = 0; i < 8; i++) RAM(0x10FDB6 + i) = 0; /* player status */
+    video_lspc_write(0x3C000C, 7);                     /* acknowledge interrupts */
+    sound_write_cmd(3);                                /* Sound-Reset */
+    RAM(BIOS_USER_MODE) = 1;
+    if (!ngl_mvs) { call_user(2); return; }
+    hle_watchdog_kick();   /* $C112EA */
+    mvs_save_backup();
+    mvs_delay = 10;
+    mvs_forced = 0;
+    bool title = mvs_credits() && !ngl_sram[SRAM_NO_COMPULSION];
+    if (mvs_game_started) {
+        mvs_game_started = 0;
+        RAM(BIOS_TITLE_SHOWN) = 0;
+        if (title) {
+            RAM(BIOS_COMP_TIMER) = ngl_sram[SRAM_COMPULSION];
+            RAM(BIOS_COMP_TIMER + 1) = ngl_sram[SRAM_COMPULSION + 1];
+        }
+    }
+    call_user(title ? 3 : 2);
+}
+
 static uint32_t pcring[64]; static unsigned pcpos; static int pctrace = -1;
 
 /* diagnostics: NGL_BREAK=addr[,addr...] and NGL_BREAK_FRAMES=from-to log registers */
@@ -788,19 +1112,23 @@ void hle_instr_hook(unsigned int pc)
     if (pc < 0xC00000 || pc >= 0xD00000) return;
     switch (pc) {
     case 0xC00444: /* SYSTEM_RETURN: like the CD BIOS -> user mode 1, request 2 (title/demo) */
-        wr32(&ng->ram[0x10FDBE & 0x1FFFFF], 0x10FF00);   /* reset the MESS_OUT buffer */
-        RAM(0x10FDC2) = 0;
-        for (int i = 0; i < 8; i++) RAM(0x10FDB6 + i) = 0; /* player status */
-        video_lspc_write(0x3C000C, 7);                     /* acknowledge interrupts */
-        sound_write_cmd(3);                                /* Sound-Reset */
-        RAM(BIOS_USER_MODE) = 1;
-        call_user(2);
+    case HLE_RET_DEMO_END: /* arcade mode: the demo ended for a coin -> title */
+        system_return();
         return;
     case 0xC0044A:
-        if (system_io()) { m68k_set_reg(M68K_REG_PC, 0x128); return; } /* PLAYER_START, RTS goes to the caller */
+        if (ngl_mvs) { if (!mvs_system_io()) do_rts(); return; }
+        if (system_io()) { m68k_set_reg(M68K_REG_PC, GAME_PLAYER_START); return; } /* RTS goes to the caller */
+        do_rts();
+        return;
+    case HLE_RET_COIN_SOUND:   /* arcade mode: back from COIN_SOUND, rest of SYSTEM_IO */
+        if (!mvs_system_io_tail()) do_rts();
+        return;
+    case HLE_RET_PLAYER_START: /* arcade mode: back from PLAYER_START, take the credits */
+        mvs_after_player_start();
         do_rts();
         return;
     case 0xC00450: /* CREDIT_CHECK: home system, always enough credits */
+        if (ngl_mvs) mvs_credit_check();
         do_rts();
         return;
     case 0xC0045C: /* READ_CALENDAR */
@@ -824,8 +1152,10 @@ void hle_instr_hook(unsigned int pc)
     case 0xC004C2: fix_clear(); do_rts(); return;
     case 0xC004C8: lsp_1st(); do_rts(); return;
     case 0xC004CE: mess_out(); do_rts(); return;
-    case 0xC00456: /* CREDIT_DOWN: home system */
-    case 0xC00474: /* SYSTEM_HOW_TO_PLAY: MVS only */
+    case 0xC00456: /* CREDIT_DOWN: nothing to do on a home system */
+        if (ngl_mvs) mvs_credit_down();
+        do_rts(); return;
+    case 0xC00474: /* SYSTEM_HOW_TO_PLAY: MVS only; the BIOS's explanation screen is not reproduced */
         do_rts(); return;
     case 0xC0055E:
         /* Return to the CD menu: never returns on real hardware; games jump in via jmp, often after link
@@ -855,7 +1185,8 @@ void hle_instr_hook(unsigned int pc)
              * $10FEE3 SYSTEM_IO and clear the frame wait flag $10FE8C; counter $10FEE4. rbff2 sets
              * BIOS_SYSTEM_MODE = 0 and waits for this flag at $1916. */
             video_lspc_write(0x3C000C, 4);
-            if (!RAM(0x10FEE3)) { system_io(); RAM(0x10FE8C) = 0; }
+            hle_watchdog_kick();   /* $C1164E writes $300001 */
+            if (!RAM(0x10FEE3)) { if (ngl_mvs) read_inputs(); else system_io(); RAM(0x10FE8C) = 0; }
             RAM(0x10FEE4)++;
             do_rte();
             return;
@@ -980,13 +1311,30 @@ static void hle_boot_cart(bool reset_cpu)
     bios_clear_sprites();
     cart_set_bank(0);
     cart_prot_reset();
-    RAM(BIOS_MVS_FLAG) = 0;     /* home system (AES) */
+    RAM(BIOS_MVS_FLAG) = ngl_mvs ? 1 : 0;      /* home system (AES) or arcade board (MVS) */
     RAM(BIOS_COUNTRY) = (uint8_t)ng->region;   /* 0 Japan, 1 USA, 2 Europe */
     init_soft_dips();
     read_calendar();
     ng->z80_reset = false;
     sound_reset_z80();
     if (reset_cpu) m68k_pulse_reset();
+    if (ngl_mvs) {
+        /* MVS: a slot whose backup data exists starts with it in the demo; a fresh one gets USER request 0
+           first (BIOS states 0 and 2) */
+        if (!mvs_warm) mvs_init_sram();   /* power on; a watchdog reset keeps the backup RAM */
+        mvs_warm = false;
+        mvs_delay = mvs_forced = mvs_coin_sounds = mvs_prev_coin = mvs_game_started = 0;
+        ngl_sram_locked = true;           /* the BIOS locks it after its own accesses */
+        wd_lines = 0;
+        if (mvs_load_backup()) {
+            if (ng->trace) port_log("MVS: backup data restored\n");
+            RAM(BIOS_USER_MODE) = 1;
+            mvs_delay = 10;
+            call_user(2);
+            return;
+        }
+        RAM(BIOS_USER_MODE) = 0;
+    }
     call_user(0);
 }
 
@@ -1020,4 +1368,17 @@ void hle_state(ngstate_t *s)
     ST_IO(s, mo_src);
     ST_IO(s, cache_tab);
     ST_IO(s, ncache);
+    if (ngl_mvs) {   /* only in arcade mode, so states of the home mode keep their layout */
+        ST_IO(s, ngl_sram);
+        ST_IO(s, mvs_delay);
+        ST_IO(s, mvs_forced);
+        ST_IO(s, mvs_coin_sounds);
+        ST_IO(s, mvs_prev_coin);
+        ST_IO(s, mvs_coin_count);
+        ST_IO(s, mvs_game_started);
+        ST_IO(s, mvs_slot);
+        ST_IO(s, mvs_slot_size);
+        ST_IO(s, wd_lines);
+        ST_IO(s, ngl_sram_locked);
+    }
 }

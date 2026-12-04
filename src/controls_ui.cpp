@@ -11,7 +11,7 @@ namespace controls {
 using neoui::Row;
 
 static const char *const INPUT_NAMES[NGI_COUNT] = { "UP", "DOWN", "LEFT", "RIGHT", "A", "B", "C", "D", "START", "SELECT",
-                                                    "A+B", "C+D", "B+C", "A+B+C" };
+                                                    "A+B", "C+D", "B+C", "A+B+C", "COIN" };
 
 struct Ctx {
     NglInputMap *map;

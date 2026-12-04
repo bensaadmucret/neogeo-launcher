@@ -123,11 +123,14 @@ uint8_t bus_read8(uint32_t a)
     }
     if (a < 0x200000) { WATCH("r8", a, ng->ram[a]); return ng->ram[a]; }
     switch (a >> 16) {
-    case 0x30: return (a & 1) ? 0xFF : (uint8_t)~ng->in_p1;
-    case 0x32: return (a & 1) ? 0x3F : ng->sound_reply;
+    case 0x30:   /* REG_P1CNT; REG_DIPSW (active low): arcade mode only DIP 7 free play, $300081 test button off */
+        if (!(a & 1)) return (uint8_t)~ng->in_p1;
+        return ngl_mvs && (a & 0xFF) == 0x01 && ngl_free_play ? 0xBF : 0xFF;
+    case 0x32:   /* REG_STATUS_A: coin slots 1/2 (active low, arcade mode), service, RTC bits 0 */
+        return (a & 1) ? (uint8_t)(ngl_mvs ? 0x3F & ~(ngl_in_coin & 3) : 0x3F) : ng->sound_reply;
     case 0x34: return (a & 1) ? 0xFF : (uint8_t)~ng->in_p2;
-    case 0x38: /* bit 7=0 home system, bit 4/5=0 card inserted, bit 6 write protection off */
-        return (a & 1) ? 0xFF : (uint8_t)((ng->save_dir[0] ? 0x40 : 0x70) | (~ng->in_status & 0x0F));
+    case 0x38: /* bit 7 0 home system / 1 MVS, bit 4/5=0 card inserted, bit 6 write protection off */
+        return (a & 1) ? 0xFF : (uint8_t)((ngl_mvs ? 0x80 : 0) | (ng->save_dir[0] ? 0x40 : 0x70) | (~ng->in_status & 0x0F));
     case 0x3C: { uint16_t w = video_lspc_read(a & ~1); return (a & 1) ? (uint8_t)w : w >> 8; }
     }
     if (a >= 0x400000 && a < 0x800000) {
@@ -136,6 +139,7 @@ uint8_t bus_read8(uint32_t a)
     }
     if (a >= 0x800000 && a < 0x804000) return (a & 1) ? ng->memcard[(a >> 1) & 0x1FFF] : 0xFF;
     if (a >= 0xC00000 && a < 0xC80000) return ng->have_bios ? ng->bios[a & 0x7FFFF] : 0;
+    if (ngl_mvs && a >= 0xD00000 && a < 0xE00000) return ngl_sram[a & 0xFFFF];   /* MVS backup RAM */
     if (ng->sys == SYS_AES && a >= 0xC00000) return 0xFF;   /* BIOS (HLE) / no CD hardware */
     if (a >= 0xE00000 && a < 0xF00000) return upload_read8(a);
     if (a >= 0xFF0000) return 0;
@@ -153,7 +157,7 @@ void bus_write8(uint32_t a, uint8_t v)
     }
     if (a < 0x200000) { WATCH("w8", a, v); ng->ram[a] = v; return; }
     switch (a >> 16) {
-    case 0x30: return; /* Watchdog */
+    case 0x30: if ((a & 0xFF) == 0x01) hle_watchdog_kick(); return; /* $300001: watchdog */
     case 0x32: if (!(a & 1)) sound_write_cmd(v); return;
     case 0x38: return;
     case 0x3A:
@@ -162,6 +166,8 @@ void bus_write8(uint32_t a, uint8_t v)
         case 0x11: ng->shadow = true; break;
         case 0x0F: ng->pal_bank = 1; break;
         case 0x1F: ng->pal_bank = 0; break;
+        case 0x0D: ngl_sram_locked = true; break;    /* MVS backup RAM write protection */
+        case 0x1D: ngl_sram_locked = false; break;
         }
         return;
     case 0x3C: video_lspc_write(a & ~1, (uint16_t)(v << 8 | v)); return;
@@ -172,6 +178,7 @@ void bus_write8(uint32_t a, uint8_t v)
         return;
     }
     if (a >= 0x800000 && a < 0x804000) { if (a & 1) ng->memcard[(a >> 1) & 0x1FFF] = v; return; }
+    if (ngl_mvs && a >= 0xD00000 && a < 0xE00000) { if (!ngl_sram_locked) ngl_sram[a & 0xFFFF] = v; return; }
     if (ng->sys == SYS_AES && a >= 0xC00000) return;
     if (a >= 0xE00000 && a < 0xF00000) { upload_write8(a, v); return; }
     if (a >= 0xFF0000) { cdc_write8(a, v); return; }
@@ -193,6 +200,7 @@ uint16_t bus_read16(uint32_t a)
     if (a < 0x200000) { WATCH("r16", a, rd16(&ng->ram[a])); return rd16(&ng->ram[a]); }
     if (a >= 0x400000 && a < 0x800000) return ng->pal[ng->pal_bank][(a >> 1) & 0xFFF];
     if ((a >> 16) == 0x3C) return video_lspc_read(a);
+    if (ngl_mvs && a >= 0xD00000 && a < 0xE00000) return rd16(&ngl_sram[a & 0xFFFF]);
     if (ng->sys == SYS_AES && a >= 0xC00000) return 0xFFFF;
     if (a >= 0xC00000 && a < 0xC80000) return ng->have_bios ? rd16(&ng->bios[a & 0x7FFFF]) : 0;
     if (a >= 0xE00000 && a < 0xF00000 && ng->upload_area == 0)
@@ -209,6 +217,7 @@ void bus_write16(uint32_t a, uint16_t v)
         return;
     }
     if (a < 0x200000) { WATCH("w16", a, v); wr16(&ng->ram[a], v); return; }
+    if (ngl_mvs && a >= 0xD00000 && a < 0xE00000) { if (!ngl_sram_locked) wr16(&ngl_sram[a & 0xFFFF], v); return; }
     if (a >= 0x400000 && a < 0x800000) { ng->pal[ng->pal_bank][(a >> 1) & 0xFFF] = v; return; }
     if ((a >> 16) == 0x3C) { video_lspc_write(a, v); return; }
     if (a >= 0xE00000 && a < 0xF00000 && ng->upload_area == 0) {

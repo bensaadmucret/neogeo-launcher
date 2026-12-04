@@ -30,6 +30,7 @@ static PFNGLBLITFRAMEBUFFERPROC p_glBlitFramebuffer;
 #include "imgui_impl_opengl3.h"
 #include "imgui_impl_sdl2.h"
 #include "settings.h"
+#include "ngcd.h"
 #include "neoui.h"
 #include "controls_ui.h"
 
@@ -68,7 +69,7 @@ void present_toggle_fullscreen(void);
 int present_frame(const uint32_t *fb, int w, int h);
 int present_volume(void);
 void present_close(void);
-void present_game_settings(const char *game_path, int *region, int dip[10], int count[2]);
+void present_game_settings(const char *game_path, int *region, int dip[10], int count[2], int *mvs, int *free_play);
 const NglInputMap *present_input_map(void);
 int present_frame_rate_mode(void);
 double present_refresh_hz(void);
@@ -841,8 +842,8 @@ void display_page()
                                      }, "saved for the library and all games; F11 switches only for now"));
         rows.push_back(neoui::choice("FRAME RATE", { "ORIGINAL (VRR)", "60 HZ (VSYNC)", "AUTO (EXPERIMENTAL)" },
                                      []() { return cfg.frame_rate; }, [](int v) { cfg.frame_rate = v; menu_dirty = true; },
-                                     cfg.frame_rate == 0 ? "59.60 Hz as on the console; for VRR"
-                                     : cfg.frame_rate == 1 ? "no tearing; game 0.7 % faster"
+                                     cfg.frame_rate == 0 ? (ngl_mvs ? "59.19 Hz as on the arcade board; for VRR" : "59.60 Hz as on the console; for VRR")
+                                     : cfg.frame_rate == 1 ? (ngl_mvs ? "no tearing; game 1.4 % faster" : "no tearing; game 0.7 % faster")
                                      : "original from 100 Hz up, else 60 Hz"));
         rows.push_back(neoui::header("MENU"));
         rows.push_back(neoui::choice("TEXT SIZE", { "SMALL", "MEDIUM", "LARGE" }, []() { return cfg.text_size; },
@@ -1021,11 +1022,13 @@ void test_shot()
 } // namespace
 
 /* ---------- C interface for main.c --------------------------------------------------- */
-void present_game_settings(const char *game_path, int *region, int dip[10], int count[2])
+void present_game_settings(const char *game_path, int *region, int dip[10], int count[2], int *mvs, int *free_play)
 {
     ngl::Settings s = ngl::load_settings();
     ngl::GameSettings g = ngl::load_game_settings(ngl::game_settings_name(game_path));
     *region = g.region >= 0 ? g.region : s.region;
+    *mvs = g.system >= 0 ? g.system : s.mvs;
+    *free_play = s.free_play;
     for (int i = 0; i < 10; i++) dip[i] = g.dip[i];
     for (int i = 0; i < 2; i++) count[i] = g.count[i];
 }

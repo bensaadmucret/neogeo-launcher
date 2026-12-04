@@ -14,12 +14,12 @@ extern "C" {
  * All clocks derive from one master clock: 68000 = /2, Z80 = /6, YM2610 = /3, pixel = /4. Home systems (AES,
  * Neo Geo CD/CDZ) run at 24.167829 MHz -> 59.599484 Hz, the MVS at 24.000000 MHz -> 59.185606 Hz (1536 master
  * clocks/line x 264 lines). Per frame the emulation is independent of this (same cycle count per line); the
- * master clock only determines the real-time speed and the ratio to CD-DA (fixed 44.1 kHz). */
+ * master clock only determines the real-time speed, the pitch of the YM2610 and the ratio to CD-DA (fixed
+ * 44.1 kHz). It is chosen at start (arcade mode = MVS clock) and does not change while a game runs. */
 #define MASTER_CLOCK_HOME 24167829.0   /* AES, Neo Geo CD/CDZ */
 #define MASTER_CLOCK_MVS  24000000.0
-#ifndef MASTER_CLOCK
-#define MASTER_CLOCK      MASTER_CLOCK_HOME
-#endif
+extern double ngl_master_clock;
+#define MASTER_CLOCK      ngl_master_clock
 #define M68K_CLOCK        (MASTER_CLOCK / 2)
 #define Z80_CLOCK         (MASTER_CLOCK / 6)
 #define YM_CLOCK          (MASTER_CLOCK / 3)
@@ -36,7 +36,17 @@ enum { IN_UP = 1, IN_DOWN = 2, IN_LEFT = 4, IN_RIGHT = 8,
        IN_A = 16, IN_B = 32, IN_C = 64, IN_D = 128 };
 enum { ST_P1START = 1, ST_P1SELECT = 2, ST_P2START = 4, ST_P2SELECT = 8 };
 
-enum { SYS_CD = 0, SYS_AES = 1 };   /* Neo Geo CD or cartridge in home mode (HLE AES) */
+enum { SYS_CD = 0, SYS_AES = 1 };   /* Neo Geo CD or cartridge (HLE AES, or HLE MVS in arcade mode) */
+
+/* --- arcade mode (MVS, cartridges only) ------------------------------------
+ * Settings, chosen at start and kept out of save states like the soft DIP overrides. The MVS state itself
+ * (backup RAM with the credits, BIOS timers) is saved by hle_state() when the arcade mode is on. */
+extern bool    ngl_mvs;            /* cartridge runs as on an MVS board: coins, credits, title screen */
+extern bool    ngl_free_play;      /* hardware DIP 7: start without credits */
+extern uint8_t ngl_in_coin;        /* bit 0 coin slot 1, bit 1 coin slot 2 (active high, like in_p1) */
+extern uint8_t ngl_sram[0x10000];  /* MVS backup RAM $D00000-$D0FFFF */
+extern bool    ngl_sram_locked;    /* $3A000D locks it against writes, $3A001D unlocks */
+extern char    ngl_game_name[128]; /* set name of the cartridge (file name of the backup data) */
 
 typedef struct {
     int      sys;               /* SYS_CD or SYS_AES */
@@ -166,6 +176,8 @@ bool     cart_prot_write8(uint32_t a, uint8_t v);
 void hle_boot(void);
 bool hle_load_file(const char *name, int bank, uint32_t offset);
 void hle_frame(void);
+void hle_watchdog_kick(void);              /* the 68000 wrote $300001 */
+bool hle_watchdog_line(void);              /* once per raster line; true after a watchdog reset */
 bool hle_load_bios_data(const char *path); /* NULL/invalid -> generate tables */   /* once per frame (CD-DA mailbox) */
 
 /* sound.cpp */

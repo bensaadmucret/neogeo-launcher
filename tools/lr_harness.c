@@ -125,10 +125,10 @@ static void video(const void *fb, unsigned w, unsigned h, size_t pitch)
     }
     for (int i = 0; i < nshots; i++) if (shots[i].frame == cur_frame) write_ppm(shots[i].path);
     /* --dump F:prefix: raw core memory (Geolith diagnostic IDs 0x100+GEO_MEMTYPE_*: .ram main RAM, .vram
-       VRAM, .pal palette); byte order as in the core (words host-endian) */
+       VRAM, .pal palette, .nvram MVS backup RAM); byte order as in the core (words host-endian) */
     for (int i = 0; i < ndumps; i++) if (dumps[i].frame == cur_frame && r_mem_data && r_mem_size) {
-        static const struct { unsigned id; const char *ext; } ids[] = { {0x100, "ram"}, {0x102, "vram"}, {0x103, "pal"} };
-        for (int k = 0; k < 3; k++) {
+        static const struct { unsigned id; const char *ext; } ids[] = { {0x100, "ram"}, {0x102, "vram"}, {0x103, "pal"}, {0x104, "nvram"} };
+        for (int k = 0; k < 4; k++) {
             void *m = r_mem_data(ids[k].id); size_t n = r_mem_size(ids[k].id);
             char p[512]; snprintf(p, sizeof p, "%s.%s", dumps[i].path, ids[k].ext);
             FILE *f = m && n ? fopen(p, "wb") : NULL;

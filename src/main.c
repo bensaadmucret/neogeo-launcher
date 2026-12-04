@@ -32,7 +32,10 @@
  *   --profile <file>     log loads and interpreter entries for the recompiler
  *   --export-prg <dir>   store loaded program files for the recompiler
  *   --extract-prg <dir>  store all program files (*.PRG, *.ACM) and IPL.TXT of the disc and exit
- *   --press F:KEYS       press keys from frame F for 6 frames (s=start, a,b,c,d, u,d,l,r) */
+ *   --export-neo <file>  write the loaded cartridge as a .neo file (reference runs with Geolith) and exit
+ *   --press F:KEYS       press keys from frame F for 6 frames (s=start, a,b,c,d, U,D,L,R, o=coin)
+ *   --mvs / --aes        cartridge in arcade mode (MVS: coins, credits, title) or home mode (default: settings)
+ *   --free-play 0|1      arcade mode: start without credits (default: settings, on) */
 #include "ngcd.h"
 #include "savestate.h"
 #include "m68k.h"
@@ -57,6 +60,12 @@
 static NGCD machine;
 int ngl_int_carry;
 NGCD *ng = &machine;
+double ngl_master_clock = MASTER_CLOCK_HOME;
+bool ngl_mvs, ngl_free_play = true;
+uint8_t ngl_in_coin;
+uint8_t ngl_sram[0x10000];
+bool ngl_sram_locked;
+char ngl_game_name[128];
 
 void port_log(const char *fmt, ...)
 {
@@ -70,7 +79,7 @@ static uint32_t framebuf[SCREEN_W * SCREEN_H];
 
 /* ---------- automation (tests) ------------------------------------------ */
 typedef struct { uint64_t frame; char path[256]; } Shot;
-typedef struct { uint64_t frame; uint8_t p1, st; } Press;
+typedef struct { uint64_t frame; uint8_t p1, st, coin; } Press;
 static Shot shots[32]; static int nshots;
 static unsigned shot_every; static char shot_prefix[256];
 static Shot dumps[16]; static int ndumps;
@@ -97,6 +106,7 @@ static void parse_press(const char *s)
     for (k = k ? k + 1 : ""; *k; k++) {
         switch (*k) {
         case 's': p->st |= ST_P1START; break;
+        case 'o': p->coin |= 1; break;   /* coin slot 1 (arcade mode) */
         case 'a': p->p1 |= IN_A; break;
         case 'b': p->p1 |= IN_B; break;
         case 'c': p->p1 |= IN_C; break;
@@ -243,6 +253,11 @@ static void run_frame(void)
                             recomp_active() ? recomp_current_pc() : m68k_get_reg(NULL, M68K_REG_PC),
                             recomp_active() ? recomp_overshoot() : ngl_int_carry);
         }
+        if (hle_watchdog_line() && recomp_active()) {   /* arcade mode: the board restarted */
+            int rc = m68k_execute(1);
+            recomp_sync_from_musashi();
+            recomp_set_reset_deficit(rc);
+        }
         sound_run_line();
         if (line >= FIRST_VIS_LINE && line < FIRST_VIS_LINE + SCREEN_H)
             video_render_line(line, &framebuf[(line - FIRST_VIS_LINE) * SCREEN_W]);
@@ -345,7 +360,7 @@ void present_toggle_fullscreen(void);
 int  present_frame(const uint32_t *fb, int w, int h);
 int  present_volume(void);
 void present_close(void);
-void present_game_settings(const char *game_path, int *region, int dip[10], int count[2]);
+void present_game_settings(const char *game_path, int *region, int dip[10], int count[2], int *mvs, int *free_play);
 int  present_state_slot(void);
 void present_state_slot_step(int d);
 void present_state_done(int action, bool ok, const char *msg);
@@ -361,10 +376,10 @@ int main(int argc, char **argv)
     if (argc == 1 || (argc == 2 && !strcmp(argv[1], "--gui"))) return gui_main(argv[0]);
     if (argc == 2 && !strcmp(argv[1], "--version")) { printf("Neo Geo Launcher %s\n", NGL_VERSION); return 0; }
     bool fullscreen = false;
-    int region_cli = 0;
+    int region_cli = 0, mvs_cli = -1, free_play_cli = -1;
     const char *disc = NULL, *lo = NULL, *bios = NULL, *recomp_lib = NULL, *profile_path = NULL;
     bool force_interp = false, print_id = false, print_dips = false, auto_recomp = true;
-    const char *extract_dir = NULL, *learn_dir = NULL;
+    const char *extract_dir = NULL, *learn_dir = NULL, *export_neo = NULL;
     int scale = 3;
     long headless = 0;
     const char *wav = NULL;
@@ -390,6 +405,10 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--learn") && i + 1 < argc) learn_dir = argv[++i];
         else if (!strcmp(argv[i], "--print-id")) print_id = true;
         else if (!strcmp(argv[i], "--print-dips")) print_dips = true;
+        else if (!strcmp(argv[i], "--export-neo") && i + 1 < argc) export_neo = argv[++i];
+        else if (!strcmp(argv[i], "--mvs")) mvs_cli = 1;
+        else if (!strcmp(argv[i], "--aes")) mvs_cli = 0;
+        else if (!strcmp(argv[i], "--free-play") && i + 1 < argc) free_play_cli = atoi(argv[++i]) != 0;
         else if (!strcmp(argv[i], "--region") && i + 1 < argc) {
             const char *r = argv[++i];
             region_cli = 1;
@@ -431,18 +450,49 @@ int main(int argc, char **argv)
     }
     if (!headless && !print_id && !print_dips && !extract_dir && !profile_path) {
         /* windowed play: region and soft DIPs from the launcher settings (settings.h), unless given here */
-        int reg, dip[10], cnt[2];
-        present_game_settings(disc, &reg, dip, cnt);
+        int reg, dip[10], cnt[2], mvs, free_play;
+        present_game_settings(disc, &reg, dip, cnt, &mvs, &free_play);
         if (!region_cli) ng->region = reg;
+        if (mvs_cli < 0) mvs_cli = mvs;
+        if (free_play_cli < 0) free_play_cli = free_play;
         for (int i = 0; i < 10; i++) if (ng->dip_opt[i] < 0 && dip[i] >= 0) ng->dip_opt[i] = dip[i];
         for (int i = 0; i < 2; i++) if (ng->dip_count[i] < 0 && cnt[i] >= 0) ng->dip_count[i] = cnt[i];
     }
     static char auto_lib[1024];
     size_t dl = strlen(disc);
     bool cart = dl > 4 && !strcasecmp(disc + dl - 4, ".zip");
-    if (cart) {                                   /* cartridge set (AES/MVS game, home mode) */
+    if (cart) {                                   /* cartridge set (AES/MVS game, home or arcade mode) */
         if (!cart_load(disc)) { fprintf(stderr, "could not load cartridge set\n"); return 1; }
+        ngl_mvs = mvs_cli > 0;
+        if (free_play_cli >= 0) ngl_free_play = free_play_cli != 0;
+        if (ngl_mvs) ngl_master_clock = MASTER_CLOCK_MVS;   /* 59.19 Hz, YM2610 at 8 MHz */
+        {   /* set name: the file name without folder and extension (backup data file of the arcade mode) */
+            const char *b = disc + dl;
+            while (b > disc && b[-1] != '/' && b[-1] != '\\') b--;
+            snprintf(ngl_game_name, sizeof ngl_game_name, "%.*s", (int)(disc + dl - 4 - b), b);
+        }
         if (print_id) { printf("%08x\n", cart_id()); return 0; }
+        if (export_neo) {   /* reference runs with Geolith, which loads .neo files (stays local) */
+            FILE *f = fopen(export_neo, "wb");
+            if (!f) { fprintf(stderr, "cannot write %s\n", export_neo); return 1; }
+            uint8_t h[4096] = { 'N', 'E', 'O', 1 };
+            uint32_t sz[6] = { ng->prom_size, ng->fix_size, ng->m1_size, ng->vroma_size,
+                               ng->vromb == ng->vroma ? 0 : ng->vromb_size, ng->crom_size };
+            for (int k = 0; k < 6; k++) for (int b = 0; b < 4; b++) h[4 + 4 * k + b] = (uint8_t)(sz[k] >> (8 * b));
+            h[40] = (uint8_t)ng->ngh; h[41] = (uint8_t)(ng->ngh >> 8);
+            snprintf((char *)h + 44, 33, "%s", ngl_game_name);
+            fwrite(h, 1, sizeof h, f);
+            for (uint32_t k = 0; k + 1 < ng->prom_size; k += 2) {   /* .neo keeps the P-ROM byte-swapped per word */
+                uint8_t w[2] = { ng->prom[k + 1], ng->prom[k] };
+                fwrite(w, 1, 2, f);
+            }
+            fwrite(ng->fix, 1, ng->fix_size, f);
+            fwrite(ng->m1, 1, ng->m1_size, f); fwrite(ng->vroma, 1, ng->vroma_size, f);
+            if (sz[4]) fwrite(ng->vromb, 1, ng->vromb_size, f);
+            fwrite(ng->crom, 1, ng->crom_size, f);
+            fclose(f);
+            return 0;
+        }
         extern int ngl_cart; ngl_cart = 1;
     } else {
     if (!disc_open(disc)) { fprintf(stderr, "could not read disc\n"); return 1; }
@@ -546,11 +596,11 @@ int main(int argc, char **argv)
         uint32_t wbytes = 0;
         if (wf) fwrite("RIFF\0\0\0\0WAVEfmt \x10\0\0\0\1\0\2\0\x44\xac\0\0\x10\xb1\x02\0\4\0\x10\0data\0\0\0\0", 1, 44, wf);
         for (long f = 0; f < headless; f++) {
-            ng->in_p1 = 0; ng->in_status = 0;
+            ng->in_p1 = 0; ng->in_status = 0; ngl_in_coin = 0;
             random_input();
             for (int k = 0; k < npresses; k++)
                 if (ng->frame >= presses[k].frame && ng->frame < presses[k].frame + 6) {
-                    ng->in_p1 |= presses[k].p1; ng->in_status |= presses[k].st;
+                    ng->in_p1 |= presses[k].p1; ng->in_status |= presses[k].st; ngl_in_coin |= presses[k].coin;
                 }
             {   /* Test: NGL_POKE=addr@frame writes the existing value back through the CPU write path (checks
                    detection of writes into translated code, behaviour stays the same) */
@@ -636,7 +686,7 @@ int main(int argc, char **argv)
 
     SDL_GameController **pad = s_pad;
     bool running = true, fast = false, restart = false, combo_held = false, quit_all = false;
-    const double frame_ms = 1000.0 * LINES_PER_FRAME * M68K_CYC_PER_LINE / M68K_CLOCK;   /* 16.78 ms = 59.60 Hz */
+    const double frame_ms = 1000.0 * LINES_PER_FRAME * M68K_CYC_PER_LINE / M68K_CLOCK;   /* 16.78 ms = 59.60 Hz, arcade mode 16.90 ms = 59.19 Hz */
     const double game_hz = 1000.0 / frame_ms;
     double next = now_ms(), last_loop = now_ms(), acc = 0;
     unsigned vsync_tick = 0;
@@ -696,7 +746,7 @@ int main(int argc, char **argv)
                 }
             k = held;
         }
-        ng->in_p1 = 0; ng->in_p2 = 0; ng->in_status = 0;
+        ng->in_p1 = 0; ng->in_p2 = 0; ng->in_status = 0; ngl_in_coin = 0;
         if (!present_menu_active() && !combo) {
             const NglInputMap *map = present_input_map();
             unsigned b1 = player_bits(map, 0, k, pad[0]), b2 = player_bits(map, 1, k, pad[1]);
@@ -705,6 +755,9 @@ int main(int argc, char **argv)
             if (b1 & 1u << NGI_SELECT) ng->in_status |= ST_P1SELECT;
             if (b2 & 1u << NGI_START) ng->in_status |= ST_P2START;
             if (b2 & 1u << NGI_SELECT) ng->in_status |= ST_P2SELECT;
+            /* coins: each player's COIN; in arcade mode SELECT as well (an MVS has no select buttons) */
+            unsigned coin = 1u << NGI_COIN | (ngl_mvs ? 1u << NGI_SELECT : 0);
+            ngl_in_coin = (uint8_t)((b1 & coin ? 1 : 0) | (b2 & coin ? 2 : 0));
             random_input();
             if (hold) fprintf(stderr, "input frame %llu p1=%02x p2=%02x st=%02x\n", (unsigned long long)ng->frame,
                               ng->in_p1, ng->in_p2, ng->in_status);

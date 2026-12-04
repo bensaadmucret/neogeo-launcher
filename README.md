@@ -11,6 +11,16 @@ everything generated from them (translated code, caches) stays on your computer.
 
 ![Library](docs/screenshots/library.png)
 
+## Supported systems
+
+| System | Games | How they play |
+|---|---|---|
+| **AES** – home console | cartridge sets (ZIP) | home mode, the default for cartridges: options menus, no coins |
+| **MVS** – arcade board | the same cartridge sets | arcade mode: coins and credits (or free play), attract mode, title countdown, high scores kept |
+| **Neo Geo CD** | disc images (CHD, CUE/BIN) | with the CD system's loading, CD audio and memory card |
+
+AES or MVS is chosen globally or per game (see [Home and arcade mode](#home-and-arcade-mode)).
+
 ## Features
 
 - **Native game code** – each game is translated once in the background and then runs as compiled code; no
@@ -23,7 +33,9 @@ everything generated from them (translated code, caches) stays on your computer.
 - **Frame rate** – the console's original 59.60 Hz for VRR screens (FreeSync/G-Sync), or 60 Hz with vsync
   for tear-free play on any monitor
 - **Two players** – remappable keys and gamepad buttons, button combinations (A+B, C+D, …)
-- **Per-game settings** – region (Japan/USA/Europe) and the game's own soft DIP switches
+- **Home or arcade mode** – cartridges run as on the AES home console or as on an MVS arcade board (coins,
+  credits, attract mode, title screen, high scores kept); globally or per game
+- **Per-game settings** – region (Japan/USA/Europe), system and the game's own soft DIP switches
 
 ![In-game menu](docs/screenshots/ingame-menu.png)
 ![Display settings](docs/screenshots/display-menu.png)
@@ -88,6 +100,25 @@ Every game is translated **once**; nothing has to be done by hand:
 *Translate all games* in the main menu translates the whole library in advance, one game after the other.
 A game's options offer *Retranslate* and *Play in interpreter*. If a translation fails, the game is marked
 *failed* and its options show why; it keeps playing in the interpreter (see [Known issues](#known-issues)).
+
+## Home and arcade mode
+
+Cartridge games start in **home mode** by default, as on the AES console. In **arcade mode** they behave as on
+an MVS arcade board: the attract mode says *insert coin*, a coin brings up the title screen with its
+countdown, and continues cost credits. Some games differ between the two (difficulty, texts, endings,
+explanation screens). Choose the mode under *Settings → Cartridge system*, or per game under *Game settings →
+System*.
+
+- **Free play** is on by default: *Start* begins a game without coins. Switch it off under *Settings → Free play
+  (arcade)* to play with credits.
+- **Coins:** each player's *Coin* button (keyboard 5 and 6 by default, assignable under *Controls*). In arcade
+  mode *Select* inserts a coin as well, because an MVS has no select buttons. Coin slot 1 gives one credit per
+  coin, slot 2 two, as on a factory-new MVS.
+- **High scores and game data** that the game keeps in the board's backup memory are saved per game, next to
+  the memory card files.
+- The arcade mode runs at the MVS frame rate of 59.19 Hz (home mode: 59.60 Hz).
+- Not reproduced: the MVS BIOS menus (test mode, coin settings, clock) and its own *how to play* screen; games
+  that draw their own explanation screens show them.
 
 ## Known issues
 

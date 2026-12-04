@@ -1,6 +1,6 @@
 /* Launcher settings shared by the library frontend (gui.cpp) and the game window (present.cpp).
  *   ~/.config/neogeo-launcher/launcher.ini        global: ROM folders, video, audio, shader, region, controls
- *   ~/.config/neogeo-launcher/games/<name>.ini     per game: region, soft DIPs, shader override, favourite
+ *   ~/.config/neogeo-launcher/games/<name>.ini     per game: region, system, soft DIPs, shader override, favourite
  *   ~/.local/share/neogeo-launcher/stats/<name>.ini  per game: play time, last start (written by the game)
  * <name> is the set name of a cartridge ZIP or the file name (without extension) of a CD image. */
 #pragma once
@@ -31,6 +31,8 @@ struct Settings {
     bool fullscreen = false;
     int text_size = 1;            /* library menu text: 0 small, 1 medium, 2 large */
     int region = 0;               /* 0 Japan, 1 USA, 2 Europe */
+    bool mvs = false;             /* cartridges in arcade mode (MVS) instead of home mode (AES) */
+    bool free_play = true;        /* arcade mode: start without coins */
     int scale_mode = SCALE_FIT;
     int aspect = ASPECT_4_3;
     bool smooth = false;          /* bilinear filter when no shader is active */
@@ -46,6 +48,7 @@ struct Settings {
 
 struct GameSettings {
     int region = -1;              /* -1 = global default */
+    int system = -1;              /* cartridges: -1 global default, 0 home (AES), 1 arcade (MVS) */
     int dip[10];
     int count[2];
     int shader_mode = 0;          /* 0 = global default, 1 = off, 2 = own preset */

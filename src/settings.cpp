@@ -16,16 +16,17 @@ extern "C" void ngl_input_defaults(NglInputMap *m)
     static const int keys[2][NGI_COUNT] = {
         { SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT,
           SDL_SCANCODE_A, SDL_SCANCODE_S, SDL_SCANCODE_D, SDL_SCANCODE_F, SDL_SCANCODE_RETURN, SDL_SCANCODE_BACKSPACE,
-          0, 0, 0, 0 },
+          0, 0, 0, 0, SDL_SCANCODE_5 },
         { SDL_SCANCODE_I, SDL_SCANCODE_K, SDL_SCANCODE_J, SDL_SCANCODE_L,
           SDL_SCANCODE_7, SDL_SCANCODE_8, SDL_SCANCODE_9, SDL_SCANCODE_0, SDL_SCANCODE_2, SDL_SCANCODE_3,
-          0, 0, 0, 0 },
+          0, 0, 0, 0, SDL_SCANCODE_6 },
     };
     static const int pad[NGI_COUNT] = {
         SDL_CONTROLLER_BUTTON_DPAD_UP, SDL_CONTROLLER_BUTTON_DPAD_DOWN, SDL_CONTROLLER_BUTTON_DPAD_LEFT,
         SDL_CONTROLLER_BUTTON_DPAD_RIGHT, SDL_CONTROLLER_BUTTON_X, SDL_CONTROLLER_BUTTON_A, SDL_CONTROLLER_BUTTON_Y,
         SDL_CONTROLLER_BUTTON_B, SDL_CONTROLLER_BUTTON_START, SDL_CONTROLLER_BUTTON_BACK,
         SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, NGI_PAD_NONE, NGI_PAD_NONE,
+        NGI_PAD_NONE,   /* COIN: in arcade mode SELECT inserts coins too */
     };
     for (int p = 0; p < 2; p++)
         for (int i = 0; i < NGI_COUNT; i++) { m->key[p][i] = keys[p][i]; m->pad[p][i] = pad[i]; }
@@ -164,6 +165,8 @@ Settings load_settings()
         else if (k == "fullscreen") s.fullscreen = i != 0;
         else if (k == "text_size") s.text_size = std::clamp(i, 0, 2);
         else if (k == "region") s.region = std::clamp(i, 0, 2);
+        else if (k == "mvs") s.mvs = i != 0;
+        else if (k == "free_play") s.free_play = i != 0;
         else if (k == "scale_mode") s.scale_mode = std::clamp(i, 0, 1);
         else if (k == "aspect") s.aspect = std::clamp(i, 0, 2);
         else if (k == "smooth") s.smooth = i != 0;
@@ -189,6 +192,7 @@ void save_settings(const Settings &s)
              s.scale, s.fullscreen, s.region, s.scale_mode, s.aspect, s.smooth, s.volume, s.shader_on, s.text_size);
     t += buf;
     t += "frame_rate=" + std::to_string(s.frame_rate) + "\n";
+    t += "mvs=" + std::to_string(s.mvs ? 1 : 0) + "\nfree_play=" + std::to_string(s.free_play ? 1 : 0) + "\n";
     for (int p = 0; p < 2; p++) {
         t += "p" + std::to_string(p + 1) + ".keys=" + join_ints(s.input.key[p], NGI_COUNT) + "\n";
         t += "p" + std::to_string(p + 1) + ".pad=" + join_ints(s.input.pad[p], NGI_COUNT) + "\n";
@@ -211,6 +215,7 @@ GameSettings load_game_settings(const std::string &name)
     read_kv(config_dir() + "/games/" + name + ".ini", [&](const std::string &k, const std::string &v) {
         int i = atoi(v.c_str());
         if (k == "region") gs.region = std::clamp(i, -1, 2);
+        else if (k == "system") gs.system = std::clamp(i, -1, 1);
         else if (k.rfind("dip", 0) == 0 && k.size() > 3) { int n = atoi(k.c_str() + 3); if (n >= 0 && n < 10) gs.dip[n] = i; }
         else if (k.rfind("count", 0) == 0 && k.size() > 5) { int n = atoi(k.c_str() + 5); if (n >= 0 && n < 2) gs.count[n] = i; }
         else if (k == "shader_mode") gs.shader_mode = std::clamp(i, 0, 2);
@@ -227,6 +232,7 @@ void save_game_settings(const std::string &name, const std::string &title, const
     std::string t = "# " + title + "\n";
     char buf[64];
     snprintf(buf, sizeof buf, "region=%d\n", gs.region); t += buf;
+    if (gs.system >= 0) { snprintf(buf, sizeof buf, "system=%d\n", gs.system); t += buf; }
     for (int i = 0; i < 10; i++) if (gs.dip[i] >= 0) { snprintf(buf, sizeof buf, "dip%d=%d\n", i, gs.dip[i]); t += buf; }
     for (int i = 0; i < 2; i++) if (gs.count[i] >= 0) { snprintf(buf, sizeof buf, "count%d=%d\n", i, gs.count[i]); t += buf; }
     snprintf(buf, sizeof buf, "shader_mode=%d\n", gs.shader_mode); t += buf;
