@@ -4,7 +4,7 @@ The version is kept in `VERSION`, raised for every release and shown in the libr
 `neogeo-launcher --version`. Release tags are `v<version>`; the AppImage is named
 `NeoGeoLauncher-<version>-x86_64.AppImage`.
 
-## 0.15 – unreleased
+## 0.15 – 2026-12-06
 
 - New manual `docs/MANUAL.md` (menus, controls, command line, adding games to Steam), linked from the README
   and included in both packages.
