@@ -6,10 +6,23 @@ The version is kept in `VERSION`, raised for every release and shown in the libr
 
 ## 0.15 – unreleased
 
-- New `docs/MANUAL.md` (linked from the README, also in both packages): menus and where each option is, controls, the command line, and
-  how to add single games to Steam (Windows, Linux, Steam Deck) or other frontends.
-- Library: opening the game settings of a game that is not translated yet no longer starts a translation
-  outside the queue (the soft DIP query started one).
+- New manual `docs/MANUAL.md` (menus, controls, command line, adding games to Steam), linked from the README
+  and included in both packages.
+- Strikers 1945 Plus (issue #6), Prehistoric Isle 2 and further encrypted games and versions did not start or
+  translate.
+- BIOS data read by games now matches the hardware. Many games were affected, most visibly Baseball Stars 2
+  and 2020 Super Baseball (every computer pitch a "hit by pitch", issue #7) and Prehistoric Isle 2.
+- KOF 2000: the demo crashed right after the title.
+- Metal Slug 5, arcade mode: logo, *INSERT COIN* and credits were missing in the demo.
+- Home mode: games with their own "NEO-GEO" logo show it at power on, as on a home console.
+- Optional BIOS file: games that leave their logo to the BIOS show it, in arcade mode also between demos.
+- Library: a game found more than once (in several ROM folders, or a CD as CHD and CUE) is listed once (issue #4);
+  the copy from the first ROM folder is used.
+- Library: opening the game settings of an untranslated game no longer starts a translation outside the queue.
+- `--export-neo`: fixed the character graphics of some games (Samurai Shodown V).
+- Shaders: crt-royale-fake-bloom (under *CRT-ROYALE*) and crt-aperture (*More CRT*) bundled.
+- The Guide/Home button of a gamepad opens the in-game menu (unless it is mapped to a game button).
+- README: new sections *Accuracy* and *Your own shader presets*.
 
 ## 0.14 – 2026-12-04
 

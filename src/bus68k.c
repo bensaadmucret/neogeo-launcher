@@ -168,6 +168,8 @@ void bus_write8(uint32_t a, uint8_t v)
         case 0x1F: ng->pal_bank = 0; break;
         case 0x0D: ngl_sram_locked = true; break;    /* MVS backup RAM write protection */
         case 0x1D: ngl_sram_locked = false; break;
+        case 0x0B: if (ng->sys == SYS_AES) ngl_fix_board = true; break;    /* REG_BRDFIX */
+        case 0x1B: ngl_fix_board = false; break;                           /* REG_CRTFIX */
         }
         return;
     case 0x3C: video_lspc_write(a & ~1, (uint16_t)(v << 8 | v)); return;
@@ -201,8 +203,10 @@ uint16_t bus_read16(uint32_t a)
     if (a >= 0x400000 && a < 0x800000) return ng->pal[ng->pal_bank][(a >> 1) & 0xFFF];
     if ((a >> 16) == 0x3C) return video_lspc_read(a);
     if (ngl_mvs && a >= 0xD00000 && a < 0xE00000) return rd16(&ngl_sram[a & 0xFFFF]);
-    if (ng->sys == SYS_AES && a >= 0xC00000) return 0xFFFF;
+    /* BIOS data tables before the cartridge's "nothing here": games read them as words too (Prehistoric Isle 2:
+       the sine table at $C04000 for the player's movement - with $FFFF it drifted down and off the screen) */
     if (a >= 0xC00000 && a < 0xC80000) return ng->have_bios ? rd16(&ng->bios[a & 0x7FFFF]) : 0;
+    if (ng->sys == SYS_AES && a >= 0xC00000) return 0xFFFF;
     if (a >= 0xE00000 && a < 0xF00000 && ng->upload_area == 0)
         return rd16(&ng->spr[(ng->spr_bank & 3) * 0x100000 + (a & 0xFFFFF)]);
     return (uint16_t)(bus_read8(a) << 8 | bus_read8(a + 1));

@@ -57,6 +57,8 @@ static char s_path[1024];
 bool st_saving(const ngstate_t *s) { return s->saving; }
 void st_fail(ngstate_t *s) { s->err = true; }
 
+bool st_more(const ngstate_t *s) { return s->saving || (!s->err && s->pos < s->cap); }
+
 void st_io(ngstate_t *s, void *p, size_t n)
 {
     if (s->err) return;
@@ -183,6 +185,7 @@ static void machine_state(ngstate_t *s)
     hle_state(s);
     sound_state(s);
     recomp_state(s);
+    hle_state_tail(s);   /* optional tail (0.15): BIOS eye-catcher */
 }
 
 static bool write_file(const char *path, const FileHeader *h, const void *data, size_t n)

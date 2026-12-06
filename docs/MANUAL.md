@@ -137,7 +137,7 @@ put on a single key or button.
 | Key | Action |
 |---|---|
 | Esc or F1 | open / close the in-game menu |
-| Gamepad Select + Start | open / close the in-game menu |
+| Gamepad Select + Start, or Guide/Home | open / close the in-game menu (Guide only if not mapped to a button) |
 | F5 / F8 | save / load the current save state slot |
 | F6 / F7 | previous / next save state slot |
 | Tab (hold) | fast forward |
@@ -163,7 +163,7 @@ put on a single key or button.
 | Section / entry | Values | Notes |
 |---|---|---|
 | **Shader** | Off, On | CRT shaders through librashader |
-| Preset | preset browser | the bundled crt-guest-advanced and crt-royale presets, and *My presets folder* |
+| Preset | preset browser | the bundled crt-guest-advanced, crt-royale and other CRT presets, and *My presets folder* |
 | Shader settings | page | *Panel & mask* (subpixel layout and the preset's mask options), *All parameters*, *Reset parameters* |
 | Save for | All games, This game | whether the shader choice is the default or only for this game |
 | **Picture** | | |
@@ -197,6 +197,52 @@ In arcade mode:
 - High scores and other data the game keeps in the board's backup memory are kept per game.
 - Save states made in arcade mode load only in arcade mode, and home mode states only in home mode.
 - Not reproduced: the MVS BIOS menus (test mode, bookkeeping, coin settings).
+
+### BIOS file (optional)
+
+The launcher needs **no BIOS file**: the console's system functions are built in. A BIOS file only adds two
+things, and nothing else changes with or without it:
+
+- **The BIOS logo.** About 90 cartridge games leave their "NEO·GEO MAX 330 MEGA PRO-GEAR SPEC" logo to the
+  console's BIOS. With a BIOS file it is shown: in home mode once at power on (Start skips it), in arcade mode
+  at power on and between the demos, followed in the US region by the "Winners don't use drugs" screen and in
+  the Japan region by its warning (a coin ends it). Without a BIOS file these games start straight with their
+  intro. Games that draw their own logo (KOF 98–2002, Garou, Metal Slug X–5 and others) show it either way.
+- **The BIOS's number tables** (sine, angle and random table that some games read for movement or "random"
+  choices) come from the file instead of the built-in copies.
+
+Only this picture and table data is read; no BIOS code runs.
+
+Where the launcher looks, in this order: the game's own ZIP (FBNeo sets include the BIOS files), then
+`neogeo.zip`, then `aes.zip` in the same folder as the game. Accepted files (checked by checksum):
+
+| file | BIOS |
+|---|---|
+| `sp-s2.sp1` | MVS arcade board, version 2 |
+| `sp-s.sp1` | MVS arcade board, version 1 |
+| `sp-e.sp1` | MVS arcade board (1-slot) |
+| `neo-epo.bin` | AES home console (export) |
+| `sfix.sfix` | the BIOS's character set (for the "Winners don't use drugs" screen) |
+
+All four BIOS versions contain the same logo; it does not matter which one is found, and the region still
+comes from the launcher's *Region* setting. Other BIOS versions (US `sp-u2.sp1`, Japan, Asia `asia-s3.rom`,
+`neo-po.bin` and others) keep the logo data at other places and are not used.
+
+**UniBIOS:** not used. The Universe BIOS is a third-party BIOS whose features (its menus, cheats, region and
+mode switching) are BIOS code, which the launcher does not run – and the launcher already has its own settings
+for region, home/arcade mode and the game's options. Its files are skipped; the logo then comes from one of
+the files above if the folder has one.
+
+**DIP switches:** a BIOS file contains no settings, so reading it changes none. What the BIOS and the board
+switches do on real hardware is done by launcher settings instead:
+
+- the game's **soft DIP switches** (difficulty, lives, time, blood …), set on a real console or MVS in the BIOS
+  menu: *Game options → Game settings* in the library, or *Game settings* in the in-game menu;
+- **free play** (an MVS board switch): *Settings → Cartridge system* / *Game settings → System*;
+- **region** (on hardware fixed by the BIOS version): the *Region* setting;
+- fixed, not adjustable: coin slot 1 gives 1 credit per coin and slot 2 gives 2 (factory setting of an MVS);
+  the other board switches (test mode, cabinet type, link) are off. The MVS BIOS menus (test mode,
+  bookkeeping, coin settings, clock) are not reproduced.
 
 ## Command line
 

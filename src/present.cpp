@@ -480,7 +480,24 @@ const LayoutParam layout_params[] = {
 /* Preset browser. The first page lists the collections (the bundled Sonkun, guest and crt-royale presets, plus an own folder
    if one is set); below them the folders are walked like a file browser, so Sonkun's
    mask / flat or curved screen / 1080p, 1440p, 4k layout becomes nested pages. */
-struct Collection { std::string name, dir, desc; bool files_only; };
+struct Collection { std::string name, dir, desc; bool files_only; std::string only; };   /* only: file-name prefix the
+    presets must have, "-prefix" = must not have (two collections share crt/) */
+static bool name_in(const std::string &only, const std::string &file)
+{
+    if (only.empty()) return true;
+    bool neg = only[0] == '-';
+    std::string pre = neg ? only.substr(1) : only;
+    bool has = strncasecmp(file.c_str(), pre.c_str(), pre.size()) == 0;
+    return neg ? !has : has;
+}
+/* the preset at path belongs to collection c */
+static bool in_collection(const Collection &c, const std::string &path)
+{
+    if (path.compare(0, c.dir.size() + 1, c.dir + "/") != 0) return false;
+    std::string rel = path.substr(c.dir.size() + 1);
+    if (c.files_only && rel.find('/') != std::string::npos) return false;
+    return name_in(c.only, rel);
+}
 
 std::vector<Collection> collections()
 {
@@ -488,8 +505,9 @@ std::vector<Collection> collections()
     const std::string b = ngl::bundled_shader_dir();
     if (!b.empty()) {
         v.push_back({ "SONKUN", b + "/sonkun", "Sonkun's crt-guest-advanced-hd presets: mask, screen, resolution", false });
-        v.push_back({ "GUEST", b + "/crt", "guest(r)'s own crt-guest-advanced presets", true });
-        v.push_back({ "CRT-ROYALE", b + "/presets", "TroggleMonkey's crt-royale: full presets and crt-royale-fast (with 4k)", false });
+        v.push_back({ "GUEST", b + "/crt", "guest(r)'s own crt-guest-advanced presets", true, "crt-guest" });
+        v.push_back({ "CRT-ROYALE", b + "/presets", "TroggleMonkey's crt-royale: full presets, fake-bloom and crt-royale-fast (with 4k)", false });
+        v.push_back({ "MORE CRT", b + "/crt", "EasyMode's crt-aperture", true, "-crt-guest" });
     }
     struct stat st;
     if (!cfg.shader_dir.empty() && stat(cfg.shader_dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode))
@@ -519,7 +537,8 @@ static bool has_presets(const std::string &dir, int depth = 0)
 
 /* folders and .slangp files of a directory; flat-screen folders before curved ones. Folders without presets
    (shader passes, textures) and "refs" (fragments other presets include) are left out. */
-void list_dir(const std::string &dir, bool files_only, std::vector<std::string> &dirs, std::vector<std::string> &files)
+void list_dir(const std::string &dir, bool files_only, std::vector<std::string> &dirs, std::vector<std::string> &files,
+              const std::string &only = "")
 {
     DIR *d = opendir(dir.c_str());
     if (!d) return;
@@ -530,7 +549,7 @@ void list_dir(const std::string &dir, bool files_only, std::vector<std::string> 
         struct stat st;
         if (stat((dir + "/" + n).c_str(), &st)) continue;
         if (S_ISDIR(st.st_mode)) { if (!files_only && low != "refs" && has_presets(dir + "/" + n)) dirs.push_back(n); }
-        else if (low.size() > 7 && low.compare(low.size() - 7, 7, ".slangp") == 0) files.push_back(n);
+        else if (low.size() > 7 && low.compare(low.size() - 7, 7, ".slangp") == 0 && name_in(only, n)) files.push_back(n);
     }
     closedir(d);
     auto key = [](const std::string &a) { return plat_strcasestr(a.c_str(), "flat") ? "0" + a : "1" + a; };
@@ -597,7 +616,7 @@ std::string preset_label(const std::string &path)
 std::string preset_where(const std::string &path)
 {
     for (auto &c : collections()) {
-        if (path.compare(0, c.dir.size() + 1, c.dir + "/") != 0) continue;
+        if (!in_collection(c, path)) continue;
         std::string t = c.name, rel = path.substr(c.dir.size() + 1);
         for (size_t s; (s = rel.find('/')) != std::string::npos; rel = rel.substr(s + 1)) t += " / " + pretty(rel.substr(0, s));
         return t;
@@ -605,10 +624,10 @@ std::string preset_where(const std::string &path)
     return path;
 }
 
-void open_browser(const std::string &dir, const std::string &title, bool files_only)
+void open_browser(const std::string &dir, const std::string &title, bool files_only, const std::string &only = "")
 {
     auto dirs = std::make_shared<std::vector<std::string>>(), files = std::make_shared<std::vector<std::string>>();
-    list_dir(dir, files_only, *dirs, *files);
+    list_dir(dir, files_only, *dirs, *files, only);
     auto labels = std::make_shared<std::vector<std::string>>(preset_labels(*files));
     menu.push(title, [dir, title, dirs, files, labels]() {
         std::vector<Row> rows;
@@ -662,7 +681,7 @@ void shader_check(int every)
     for (auto &c : collections()) {
         if (c.files_only) {
             std::vector<std::string> dirs, files;
-            list_dir(c.dir, true, dirs, files);
+            list_dir(c.dir, true, dirs, files, c.only);
             for (auto &f : files) { if (load_preset(c.dir + "/" + f, {})) ok++; else { bad++; fprintf(stderr, "FAIL %s: %s\n", f.c_str(), shader_error.c_str()); } }
         } else shader_check_dir(c.dir, every, ok, bad);
     }
@@ -677,18 +696,18 @@ void open_presets(bool walk_to_current)
         std::vector<Row> rows;
         if (cols->empty()) rows.push_back(neoui::header("BUNDLED SHADERS NOT FOUND"));
         for (auto &c : *cols) {
-            bool here = chain && chain_preset.compare(0, c.dir.size() + 1, c.dir + "/") == 0;
+            bool here = chain && in_collection(c, chain_preset);
             Collection cc = c;
-            rows.push_back(neoui::page_row(c.name, [cc]() { open_browser(cc.dir, cc.name, cc.files_only); }, c.desc, true,
+            rows.push_back(neoui::page_row(c.name, [cc]() { open_browser(cc.dir, cc.name, cc.files_only, cc.only); }, c.desc, true,
                                            [here]() { return std::string(here ? "*" : ""); }));
         }
         return rows;
     });
     if (!walk_to_current || !chain) return;
     for (auto &c : *cols) {
-        if (chain_preset.compare(0, c.dir.size() + 1, c.dir + "/") != 0) continue;
+        if (!in_collection(c, chain_preset)) continue;
         std::string t = c.name;
-        open_browser(c.dir, t, c.files_only);
+        open_browser(c.dir, t, c.files_only, c.only);
         std::string rel = chain_preset.substr(c.dir.size() + 1), dir = c.dir;
         for (size_t s; !c.files_only && (s = rel.find('/')) != std::string::npos; rel = rel.substr(s + 1)) {
             dir += "/" + rel.substr(0, s);

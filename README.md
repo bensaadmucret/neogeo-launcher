@@ -29,8 +29,8 @@ AES or MVS is chosen globally or per game (see [Home and arcade mode](#home-and-
   BIOS file needed
 - **Neo Geo CD and cartridges** – CHD/CUE disc images and MAME/FBNeo ZIP sets
 - **Library** – gamepad-driven, with filters (favourites, recently played, CD, AES/MVS), play time per game
-- **CRT shaders** – RetroArch slang presets through librashader, crt-guest-advanced and crt-royale bundled,
-  your own presets possible; globally or per game
+- **CRT shaders** – RetroArch slang presets through librashader, crt-guest-advanced, crt-royale and
+  crt-aperture bundled, your own presets possible; globally or per game
 - **Save states** – 10 slots per game
 - **Frame rate** – the console's original 59.60 Hz for VRR screens (FreeSync/G-Sync), or 60 Hz with vsync
   for tear-free play on any monitor
@@ -121,8 +121,25 @@ System*.
 - The arcade mode runs at the MVS frame rate of 59.19 Hz (home mode: 59.60 Hz).
 - Not reproduced: the MVS BIOS menus (test mode, coin settings, clock) and its own *how to play* screen; games
   that draw their own explanation screens show them.
+- With a BIOS file (see below) the BIOS's logo also comes between the demos, followed in the US region by the
+  "Winners don't use drugs" screen and in the Japan region by its warning.
 
 For menu details, the command line and Steam see the **[manual](docs/MANUAL.md)**.
+
+## Your own shader presets
+
+Set a folder under *Settings → My presets folder*; its presets then appear as *My presets* under *Display →
+Preset* in the in-game menu.
+
+- Only RetroArch's **slang** presets (`.slangp`, RetroArch's `shaders_slang` folder) work. The `.glslp` and
+  `.cgp` presets of RetroArch's OpenGL driver do not.
+- The launcher draws with OpenGL 3.3 on Linux and Windows. librashader translates the slang presets for it, so
+  presets RetroArch runs with Vulkan work here too, and no Vulkan driver is needed.
+- Presets find their shader files through relative paths. Choose the whole folder (for example RetroArch's
+  `shaders_slang` or a copy of [libretro/slang-shaders](https://github.com/libretro/slang-shaders)), not single
+  `.slangp` files copied elsewhere.
+- Shaders are compiled each time a preset loads (there is no shader cache), so large presets can take a moment.
+  A preset that does not compile shows its error in the menu.
 
 ## Known issues
 
@@ -163,12 +180,29 @@ program is turned into something your computer can execute:
 - **Static recompilation (this launcher).** The game program is translated *before* it runs: once, ahead of
   time, into C, which a C compiler turns into a native library for your CPU. When you play, there is no
   reading and decoding of 68000 instructions any more – the game is ordinary compiled code. The translation
-  behaves exactly like the original, down to every frame.
+  behaves exactly like the interpreter, down to every frame.
 
 What the launcher still reproduces in software is the hardware the game program talks to: the video chip
 with its sprites, the YM2610 sound chip, the Z80 running the game's own sound program, and CD audio. The
 console's system functions (loading, CD audio, memory card, settings) are built in, so no BIOS file is
 needed.
+Optional: with a Neo Geo BIOS file (in the game's ZIP, or `neogeo.zip`/`aes.zip` next to the games),
+cartridge games whose logo is drawn by the BIOS show it. No BIOS code runs; see the
+[manual](docs/MANUAL.md#bios-file-optional).
+
+## Accuracy
+
+The aim is the behaviour of the real hardware. Translated code is checked frame by frame against the
+interpreter.
+
+- **CPU speed.** The 68000 runs at its 12 MHz with the exact cycle count of every instruction, and without
+  wait states on the program ROM. On the hardware each cartridge sets those itself (none or one), most of them
+  none; the setting is not part of the ROM data. Slowdowns a game has on the console (Metal Slug X in busy
+  scenes, for example) therefore appear here too – at most a little milder, never stronger. Emulators that
+  add a wait state for every cartridge slow down somewhat more.
+- **"Random" demos.** Many games draw their attract-mode choices (teams, stages, CPU moves) from values that
+  depend on that exact timing, such as the current picture line. Their demos can pick differently from a
+  real console or an emulator; the game itself is not affected.
 
 ## License
 
@@ -182,6 +216,7 @@ Third-party components keep their own licences:
 - [chips](https://github.com/floooh/chips) (Z80) – zlib
 - [ymfm](https://github.com/aaronsgiles/ymfm) (YM2610) – BSD-3-Clause
 - [libchdr](https://github.com/rtissera/libchdr) (CHD reader) – BSD-3-Clause
+- [miniz](https://github.com/richgel999/miniz) (ZIP reader, shipped with libchdr) – MIT
 - [Dear ImGui](https://github.com/ocornut/imgui) – MIT
 - [librashader](https://github.com/SnowflakePowered/librashader) (loaded at run time) – MPL-2.0
 - [SDL](https://github.com/libsdl-org/SDL) (window, input, sound) – zlib

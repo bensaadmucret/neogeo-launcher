@@ -178,6 +178,10 @@ bool hle_load_file(const char *name, int bank, uint32_t offset);
 void hle_frame(void);
 void hle_watchdog_kick(void);              /* the 68000 wrote $300001 */
 bool hle_watchdog_line(void);              /* once per raster line; true after a watchdog reset */
+void hle_load_cart_bios(const char *game_zip);   /* optional cartridge BIOS from the user's files */
+void hle_bios_set_header(void);
+const uint8_t *hle_board_fix(void);             /* the BIOS's sfix while $3A000B selects it, else NULL */
+extern bool ngl_fix_board;
 bool hle_load_bios_data(const char *path); /* NULL/invalid -> generate tables */   /* once per frame (CD-DA mailbox) */
 
 /* sound.cpp */

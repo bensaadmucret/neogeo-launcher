@@ -263,9 +263,11 @@ void video_render_line(int vpos, uint32_t *fb)
             uint32_t code = e & 0xFFF;
             if (banked) {
                 if (cart_fix_banktype == 1) code += 0x1000 * (gbank[(row - 2) & 31] ^ 3);
+                else if (cart_fix_banktype == 3) code += 0x3000;   /* no banking: the default bank */
                 else code += 0x1000 * (((ng->vram[0x7500 + ((row - 1) & 31) + 32 * (col / 6)] >> (5 - (col % 6)) * 2) & 3) ^ 3);
             }
-            const uint8_t *td = &ng->fix[(code * 32) & fmask];
+            const uint8_t *bf = hle_board_fix();   /* the BIOS's FIX ROM (its US screen) */
+            const uint8_t *td = bf ? &bf[((e & 0xFFF) * 32) & 0x1FFFF] : &ng->fix[(code * 32) & fmask];
             const uint16_t *pp = &pal[(e >> 12) << 4];
             for (int k = 0; k < 8; k++) {
                 int c = fix_pixel(td, k, py);

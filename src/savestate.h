@@ -24,6 +24,7 @@ extern "C" {
 typedef struct ngstate ngstate_t;
 void st_io(ngstate_t *s, void *p, size_t n);
 bool st_saving(const ngstate_t *s);
+bool st_more(const ngstate_t *s);         /* saving, or data left to load (optional tails) */
 void st_fail(ngstate_t *s);               /* the data does not fit: abort the load */
 #define ST_IO(s, v) st_io((s), &(v), sizeof(v))
 
@@ -32,6 +33,7 @@ void recomp_state(ngstate_t *s);
 void recomp_state_loaded(void);           /* after everything else is restored: rebuild the dispatch tables */
 void sound_state(ngstate_t *s);
 void hle_state(ngstate_t *s);
+void hle_state_tail(ngstate_t *s);
 void cart_prot_state(ngstate_t *s);
 void main_state(ngstate_t *s);
 

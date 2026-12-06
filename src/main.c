@@ -268,6 +268,13 @@ static void run_frame(void)
     ng->frame++;
 }
 
+/* the Guide button opens the menu unless the player has mapped it to a Neo Geo button */
+static bool guide_bound(const NglInputMap *m, int p)
+{
+    for (int i = 0; i < NGI_COUNT; i++) if (m->pad[p][i] == SDL_CONTROLLER_BUTTON_GUIDE) return true;
+    return false;
+}
+
 /* the Neo Geo inputs of one player from the keyboard and that player's gamepad (input.h); bit i = NGI_UP..NGI_SELECT,
    so the low byte is the joystick and A-D as in REG_P1CNT, bit 8 start, bit 9 select; the combinations are
    folded into the buttons they press */
@@ -476,7 +483,16 @@ int main(int argc, char **argv)
             FILE *f = fopen(export_neo, "wb");
             if (!f) { fprintf(stderr, "cannot write %s\n", export_neo); return 1; }
             uint8_t h[4096] = { 'N', 'E', 'O', 1 };
-            uint32_t sz[6] = { ng->prom_size, ng->fix_size, ng->m1_size, ng->vroma_size,
+            /* line-banked FIX (MAME type 1) without a bank selected shows bank 3, the last 128 KiB. Geolith
+               banks lines only for Garou, Metal Slug 3 and 4 (NGH $253/$256/$263) and reads the first 128 KiB
+               of everything else, so those sets get only bank 3 (samsho5, samsh5sp, kof2001, rotd never select
+               another bank; mslug5 does, its other banks are lost in the export) */
+            extern int cart_fix_banktype;
+            const uint8_t *fix = ng->fix; uint32_t fix_size = ng->fix_size;
+            if ((cart_fix_banktype == 1 || cart_fix_banktype == 3) && fix_size > 0x20000 && ng->ngh != 0x253 && ng->ngh != 0x256 && ng->ngh != 0x263) {
+                fix += fix_size - 0x20000; fix_size = 0x20000;
+            }
+            uint32_t sz[6] = { ng->prom_size, fix_size, ng->m1_size, ng->vroma_size,
                                ng->vromb == ng->vroma ? 0 : ng->vromb_size, ng->crom_size };
             for (int k = 0; k < 6; k++) for (int b = 0; b < 4; b++) h[4 + 4 * k + b] = (uint8_t)(sz[k] >> (8 * b));
             h[40] = (uint8_t)ng->ngh; h[41] = (uint8_t)(ng->ngh >> 8);
@@ -486,7 +502,7 @@ int main(int argc, char **argv)
                 uint8_t w[2] = { ng->prom[k + 1], ng->prom[k] };
                 fwrite(w, 1, 2, f);
             }
-            fwrite(ng->fix, 1, ng->fix_size, f);
+            fwrite(fix, 1, fix_size, f);
             fwrite(ng->m1, 1, ng->m1_size, f); fwrite(ng->vroma, 1, ng->vroma_size, f);
             if (sz[4]) fwrite(ng->vromb, 1, ng->vromb_size, f);
             fwrite(ng->crom, 1, ng->crom_size, f);
@@ -547,6 +563,8 @@ int main(int argc, char **argv)
         }
     }
     hle_load_bios_data(bios);
+    if (ng->sys == SYS_AES) hle_load_cart_bios(disc);
+    hle_bios_set_header();
     if (!lo) {
         static const char *cand[] = { "000-lo.lo", "build/bios/000-lo.lo", "bios/000-lo.lo" };
         for (unsigned k = 0; k < sizeof cand / sizeof *cand && !lo; k++) {
@@ -723,11 +741,12 @@ int main(int argc, char **argv)
                 if (sc == SDL_SCANCODE_TAB && !present_menu_active()) fast = true;
             } else if (e.type == SDL_KEYUP && e.key.keysym.scancode == SDL_SCANCODE_TAB) fast = false;
         }
-        /* menu: Select (Back) + Start together on any gamepad */
+        /* menu: Select (Back) + Start together, or the Guide/Home button (Xbox, PS), on any gamepad */
         bool combo = false;
         for (int k = 0; k < 2; k++)
-            if (pad[k] && SDL_GameControllerGetButton(pad[k], SDL_CONTROLLER_BUTTON_BACK) &&
-                SDL_GameControllerGetButton(pad[k], SDL_CONTROLLER_BUTTON_START)) combo = true;
+            if (pad[k] && ((SDL_GameControllerGetButton(pad[k], SDL_CONTROLLER_BUTTON_BACK) &&
+                            SDL_GameControllerGetButton(pad[k], SDL_CONTROLLER_BUTTON_START)) ||
+                           (SDL_GameControllerGetButton(pad[k], SDL_CONTROLLER_BUTTON_GUIDE) && !guide_bound(present_input_map(), k)))) combo = true;
         if (combo && !combo_held) present_toggle_menu();
         combo_held = combo;
 

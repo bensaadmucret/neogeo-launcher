@@ -96,6 +96,8 @@ struct Game {
     Status status = Status::Unknown;
     bool favourite = false;   /* from the game settings */
     long long play_seconds = 0, last_played = 0;   /* from the play statistics */
+    int order = 0;            /* scan order (ROM folders in their order): the first copy of a game wins */
+    bool dup = false;         /* another copy of a game listed earlier (same cartridge set or CD id): hidden */
 };
 
 std::vector<Game> g_games;
@@ -180,10 +182,12 @@ void save_idcache()
     plat_rename(tmp.c_str(), p.c_str());
 }
 
+void mark_duplicates();
 void rescan()
 {
     std::vector<Game> v;
     for (auto &d : g_cfg.rom_dirs) scan_dir(d, 0, v);
+    for (size_t i = 0; i < v.size(); i++) v[i].order = (int)i;
     std::sort(v.begin(), v.end(), [](const Game &a, const Game &b) { return lower(a.title) < lower(b.title); });
     for (auto &g : v) {
         auto it = g_idcache.find(id_key(g));
@@ -191,6 +195,7 @@ void rescan()
     }
     std::lock_guard<std::mutex> lk(g_mx);
     g_games.swap(v);
+    mark_duplicates();
 }
 
 /* favourite flag and play statistics of every game (after a scan and when a game has ended) */
@@ -406,9 +411,25 @@ void enqueue(const std::string &path)
     if (std::find(g_queue.begin(), g_queue.end(), path) == g_queue.end()) g_queue.push_back(path);
 }
 
+/* the same game in several files (cartridge set in two folders, a CD as CHD and CUE): one entry, the copy
+   found first; the others are hidden. CDs are compared once their id is known. Called with g_mx held. */
+void mark_duplicates()
+{
+    std::map<std::string, int> first;   /* key -> lowest scan order */
+    auto key = [](const Game &g) { return g.sys == Sys::AES ? "set:" + lower(g.set) : g.id.empty() ? "" : "cd:" + g.id; };
+    for (auto &g : g_games) {
+        std::string k = key(g);
+        if (k.empty()) continue;
+        auto it = first.find(k);
+        if (it == first.end() || g.order < it->second) first[k] = g.order;
+    }
+    for (auto &g : g_games) { std::string k = key(g); g.dup = !k.empty() && first[k] != g.order; }
+}
+
 void refresh_status()
 {
     std::lock_guard<std::mutex> lk(g_mx);
+    mark_duplicates();
     for (auto &g : g_games) {
         if (g.id.empty()) { g.status = Status::Unknown; continue; }
         std::string d = game_cache(g);
@@ -520,6 +541,7 @@ ImU32 status_col(Status s)
 
 bool matches(const Game &g)
 {
+    if (g.dup) return false;
     switch (g_filter) {
     case F_FAVOURITES: return g.favourite;
     case F_RECENT: return g.last_played > 0;
@@ -685,7 +707,7 @@ void main_menu_page()
         rows.push_back(neoui::action("BACK TO THE GAMES", []() { ui.pop(); }));
         rows.push_back(neoui::action("TRANSLATE ALL GAMES", []() {
             std::vector<std::string> paths;
-            { std::lock_guard<std::mutex> lk(g_mx); for (auto &g : g_games) if (g.status == Status::Interpreter || g.status == Status::Unknown || g.status == Status::Failed) paths.push_back(g.path); }
+            { std::lock_guard<std::mutex> lk(g_mx); for (auto &g : g_games) if (!g.dup && (g.status == Status::Interpreter || g.status == Status::Unknown || g.status == Status::Failed)) paths.push_back(g.path); }
             for (auto &p : paths) enqueue(p);
             ui.say(std::to_string(paths.size()) + " GAMES QUEUED");
         }, "every game without a native library, one at a time"));
@@ -898,8 +920,8 @@ std::string status_line()
     int total, native = 0;
     {
         std::lock_guard<std::mutex> lk(g_mx);
-        total = (int)g_games.size();
-        for (auto &g : g_games) native += g.status == Status::Native;
+        total = 0;
+        for (auto &g : g_games) if (!g.dup) total++, native += g.status == Status::Native;
     }
     std::string s = std::to_string(total) + " GAMES  " + std::to_string(native) + " NATIVE";
     if (g_id_todo > 0) s += "  CHECKING " + std::to_string((int)g_id_todo);
@@ -1047,7 +1069,7 @@ int gui_main(const char *argv0)
             if (test_translate && g_id_todo == 0) {
                 test_translate = false;
                 std::vector<std::string> paths;
-                { std::lock_guard<std::mutex> lk(g_mx); for (auto &g : g_games) if (g.status == Status::Interpreter) paths.push_back(g.path); }
+                { std::lock_guard<std::mutex> lk(g_mx); for (auto &g : g_games) if (!g.dup && g.status == Status::Interpreter) paths.push_back(g.path); }
                 for (auto &p : paths) enqueue(p);
             }
             last_status = now;
