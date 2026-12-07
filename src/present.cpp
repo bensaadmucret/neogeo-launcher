@@ -115,6 +115,12 @@ bool libra_open()
 #ifdef _WIN32
     cands.push_back(exe_dir() + "/librashader.dll");                         /* Windows package */
 #endif
+#ifdef __APPLE__
+    /* NGL macOS: cargo produces librashader.dylib there */
+    cands.push_back(exe_dir() + "/librashader.dylib");
+    cands.push_back(exe_dir() + "/../deps/librashader/librashader.dylib");
+    cands.push_back(exe_dir() + "/../lib/neogeo-launcher/librashader.dylib");
+#endif
     cands.push_back(exe_dir() + "/librashader.so");
     cands.push_back(exe_dir() + "/../deps/librashader/librashader.so");
     cands.push_back(exe_dir() + "/../lib/neogeo-launcher/librashader.so");   /* installed / AppImage */

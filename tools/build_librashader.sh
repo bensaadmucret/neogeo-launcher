@@ -18,13 +18,16 @@ mkdir -p "$DEPS" "$OUT"
 STAMP="$VERSION-remap5"
 LIB=librashader.so
 [ "$TARGET" = windows ] && LIB=librashader.dll
+# cargo names the cdylib .dylib on macOS, and the launcher looks for the platform name (present.cpp)
+[ -z "$TARGET" ] && [ "$(uname -s)" = Darwin ] && LIB=librashader.dylib
 if [ -f "$OUT/$LIB" ] && [ -f "$OUT/version-$STAMP" ]; then echo "$OUT/$LIB"; exit 0; fi
 TGZ="$DEPS/librashader-$VERSION.tar.gz"
 if [ ! -f "$TGZ" ]; then
     curl -fsSL -o "$TGZ.part" "https://github.com/SnowflakePowered/librashader/archive/refs/tags/librashader-v$VERSION.tar.gz"
     mv "$TGZ.part" "$TGZ"
 fi
-echo "$SHA256  $TGZ" | sha256sum -c - >/dev/null
+if command -v sha256sum >/dev/null; then echo "$SHA256  $TGZ" | sha256sum -c - >/dev/null
+else echo "$SHA256  $TGZ" | shasum -a 256 -c - >/dev/null; fi
 [ -d "$SRC" ] || tar -xzf "$TGZ" -C "$DEPS"
 command -v cargo >/dev/null || { echo "cargo (Rust) is required" >&2; exit 1; }
 CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
@@ -44,8 +47,13 @@ if [ "$TARGET" = windows ]; then
     x86_64-w64-mingw32-strip --strip-unneeded "$OUT/$LIB" 2>/dev/null || true
 else
     (cd "$SRC" && cargo build --quiet --release --locked -p librashader-capi --lib --no-default-features --features runtime-opengl)
-    cp "$SRC/target/release/liblibrashader_capi.so" "$OUT/$LIB"
-    strip --strip-unneeded "$OUT/$LIB" 2>/dev/null || true
+    if [ "$LIB" = librashader.dylib ]; then
+        cp "$SRC/target/release/liblibrashader_capi.dylib" "$OUT/$LIB"
+        strip -x "$OUT/$LIB" 2>/dev/null || true   # macOS strip has no --strip-unneeded
+    else
+        cp "$SRC/target/release/liblibrashader_capi.so" "$OUT/$LIB"
+        strip --strip-unneeded "$OUT/$LIB" 2>/dev/null || true
+    fi
 fi
 rm -f "$OUT"/version-* && touch "$OUT/version-$STAMP"
 echo "$OUT/$LIB"
