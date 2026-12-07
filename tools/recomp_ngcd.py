@@ -112,10 +112,13 @@ def mem_jobs(srcs, jobs):
             avail = float(os.environ['NGL_MEM_GB']) * 1e9
         elif sys.platform == 'darwin':
             # macOS: no /proc; free + inactive pages from vm_stat approximate MemAvailable
+            # (the page size is 16384 on Apple Silicon, 4096 on Intel - read it from the header)
             out = subprocess.check_output(['vm_stat'], text=True)
+            m = re.search(r'page size of (\d+) bytes', out)
+            psize = int(m.group(1)) if m else 4096
             kv = {l.split(':')[0].strip(): int(l.split(':')[1].strip().rstrip('.'))
                   for l in out.splitlines() if ':' in l and l.split(':')[1].strip().rstrip('.').isdigit()}
-            avail = (kv.get('Pages free', 0) + kv.get('Pages inactive', 0)) * 4096
+            avail = (kv.get('Pages free', 0) + kv.get('Pages inactive', 0)) * psize
         else:
             avail = next(int(l.split()[1]) * 1024 for l in open('/proc/meminfo') if l.startswith('MemAvailable:'))
         if WIN: return jobs        # TinyCC needs little memory
