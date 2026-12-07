@@ -108,8 +108,16 @@ def mem_jobs(srcs, jobs):
     """Limit parallel compilers so that they fit into free memory (OOM protection).
     NGL_MEM_GB overrides the available memory (e.g. with MemoryMax of a service)."""
     try:
-        avail = float(os.environ['NGL_MEM_GB']) * 1e9 if 'NGL_MEM_GB' in os.environ else \
-            next(int(l.split()[1]) * 1024 for l in open('/proc/meminfo') if l.startswith('MemAvailable:'))
+        if 'NGL_MEM_GB' in os.environ:
+            avail = float(os.environ['NGL_MEM_GB']) * 1e9
+        elif sys.platform == 'darwin':
+            # macOS: no /proc; free + inactive pages from vm_stat approximate MemAvailable
+            out = subprocess.check_output(['vm_stat'], text=True)
+            kv = {l.split(':')[0].strip(): int(l.split(':')[1].strip().rstrip('.'))
+                  for l in out.splitlines() if ':' in l and l.split(':')[1].strip().rstrip('.').isdigit()}
+            avail = (kv.get('Pages free', 0) + kv.get('Pages inactive', 0)) * 4096
+        else:
+            avail = next(int(l.split()[1]) * 1024 for l in open('/proc/meminfo') if l.startswith('MemAvailable:'))
         if WIN: return jobs        # TinyCC needs little memory
     except Exception:
         return jobs
@@ -179,7 +187,10 @@ def build(work, mods, jobs):
         if r.returncode:
             raise SystemExit('linker error: ' + ((r.stderr or r.stdout).strip().splitlines() or ['?'])[-1][:300])
     else:
-        subprocess.run(['cc', '-shared', '-o', tmp] + objs, check=True)
+        # macOS: ld requires every symbol at link time; a plugin resolved from the dlopen()ing host
+        # (the launcher exports the runtime symbols) needs -undefined dynamic_lookup
+        darwin = ['-undefined', 'dynamic_lookup'] if sys.platform == 'darwin' else []
+        subprocess.run(['cc', '-shared', '-o', tmp] + darwin + objs, check=True)
     os.replace(tmp, lib)
     try: os.remove(lib + '.load_error')   # the game's note that an earlier library could not be loaded
     except OSError: pass

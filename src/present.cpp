@@ -9,8 +9,15 @@
  * - The menu (Select+Start on a gamepad, Esc or F1 on the keyboard) pauses the game and offers shader, video,
  *   audio and game settings; settings are shared with the library frontend (settings.h). */
 #define GL_GLEXT_PROTOTYPES 1
+#ifdef __APPLE__
+/* NGL macOS: GL lives in the OpenGL framework; silencing the 10.14 deprecation notices keeps
+ * the build output readable (OpenGL still works on every macOS that runs SDL2) */
+#define GL_SILENCE_DEPRECATION 1
+#include <OpenGL/gl3.h>
+#else
 #include <GL/gl.h>
 #include <GL/glext.h>
+#endif
 #ifdef _WIN32
 /* Windows' opengl32.dll exports only OpenGL 1.1; the framebuffer functions come from the driver */
 static PFNGLGENFRAMEBUFFERSPROC p_glGenFramebuffers;

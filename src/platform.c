@@ -330,15 +330,25 @@ char *plat_capture(const char *const *argv)
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 
 static char s_exe[4096], s_dir[4096];
 
 static void exe_paths(void)
 {
     if (s_exe[0]) return;
+#ifdef __APPLE__
+    /* NGL macOS: no /proc; _NSGetExecutablePath may return a symlinked or relative path */
+    uint32_t size = sizeof s_exe;
+    if (_NSGetExecutablePath(s_exe, &size) != 0) { strcpy(s_exe, "neogeo-launcher"); strcpy(s_dir, "."); return; }
+    { char rp[4096]; if (realpath(s_exe, rp)) snprintf(s_exe, sizeof s_exe, "%s", rp); }
+#else
     ssize_t n = readlink("/proc/self/exe", s_exe, sizeof s_exe - 1);
     if (n <= 0) { strcpy(s_exe, "neogeo-launcher"); strcpy(s_dir, "."); return; }
     s_exe[n] = 0;
+#endif
     snprintf(s_dir, sizeof s_dir, "%s", s_exe);
     char *s = strrchr(s_dir, '/');
     if (s && s != s_dir) *s = 0; else strcpy(s_dir, "/");

@@ -885,7 +885,7 @@ int main(int argc, char **argv)
         if (p) { plat_wait(p, &code); plat_free(p); }
         return code;
 #else
-        execv("/proc/self/exe", argv);
+        execv(plat_exe_path(), argv);   /* NGL: plat_exe_path() is /proc/self/exe on Linux, _NSGetExecutablePath on macOS */
         return 1;
 #endif
     }
