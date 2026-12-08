@@ -367,7 +367,7 @@ void present_toggle_fullscreen(void);
 int  present_frame(const uint32_t *fb, int w, int h);
 int  present_volume(void);
 void present_close(void);
-void present_game_settings(const char *game_path, int *region, int dip[10], int count[2], int *mvs, int *free_play);
+void present_game_settings(const char *game_path, int *region, int dip[10], int count[2], int *mvs, int *free_play, int *audio_mode);
 int  present_state_slot(void);
 void present_state_slot_step(int d);
 void present_state_done(int action, bool ok, const char *msg);
@@ -388,6 +388,7 @@ int main(int argc, char **argv)
     bool force_interp = false, print_id = false, print_dips = false, auto_recomp = true;
     const char *extract_dir = NULL, *learn_dir = NULL, *export_neo = NULL;
     int scale = 3;
+    int audio_mode = 0;
     long headless = 0;
     const char *wav = NULL;
     ng->dip_count[0] = ng->dip_count[1] = -1;
@@ -458,7 +459,7 @@ int main(int argc, char **argv)
     if (!headless && !print_id && !print_dips && !extract_dir && !profile_path) {
         /* windowed play: region and soft DIPs from the launcher settings (settings.h), unless given here */
         int reg, dip[10], cnt[2], mvs, free_play;
-        present_game_settings(disc, &reg, dip, cnt, &mvs, &free_play);
+        present_game_settings(disc, &reg, dip, cnt, &mvs, &free_play, &audio_mode);
         if (!region_cli) ng->region = reg;
         if (mvs_cli < 0) mvs_cli = mvs;
         if (free_play_cli < 0) free_play_cli = free_play;
@@ -575,6 +576,7 @@ int main(int argc, char **argv)
     video_init(lo);
     bus_init();
     sound_init();
+    sound_set_output_mode(audio_mode);
     m68k_init();
     m68k_set_cpu_type(M68K_CPU_TYPE_68000);
     recomp_init();

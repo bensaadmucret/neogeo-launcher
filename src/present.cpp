@@ -76,7 +76,7 @@ void present_toggle_fullscreen(void);
 int present_frame(const uint32_t *fb, int w, int h);
 int present_volume(void);
 void present_close(void);
-void present_game_settings(const char *game_path, int *region, int dip[10], int count[2], int *mvs, int *free_play);
+void present_game_settings(const char *game_path, int *region, int dip[10], int count[2], int *mvs, int *free_play, int *audio_mode);
 const NglInputMap *present_input_map(void);
 int present_frame_rate_mode(void);
 double present_refresh_hz(void);
@@ -303,6 +303,7 @@ void save_all()
     /* re-read the global file first: the library frontend may have changed other entries meanwhile */
     ngl::Settings disk = ngl::load_settings();
     disk.fullscreen = cfg.fullscreen;
+    disk.audio_mode = cfg.audio_mode;
     disk.scale_mode = cfg.scale_mode; disk.aspect = cfg.aspect; disk.smooth = cfg.smooth; disk.volume = cfg.volume;
     disk.shader_on = cfg.shader_on; disk.shader = cfg.shader; disk.shader_params = cfg.shader_params;
     disk.shader_dir = cfg.shader_dir;
@@ -976,6 +977,9 @@ void main_page()
         rows.push_back(neoui::page_row("DISPLAY", []() { display_page(); }, "shader, picture, frame rate, text size"));
         rows.push_back(neoui::number("VOLUME", []() { return std::to_string(cfg.volume) + "%"; },
                                      [](int d) { cfg.volume = std::clamp(cfg.volume + d * 5, 0, 100); menu_dirty = true; }));
+        rows.push_back(neoui::choice("AUDIO", { "ORIGINAL", "CLEAN" }, []() { return cfg.audio_mode; }, [](int v) {
+            cfg.audio_mode = v; sound_set_output_mode(v); menu_dirty = true;
+        }, "original direct mix or clean filtered resampling"));
         rows.push_back(neoui::page_row("CONTROLS", []() {
             controls::open(menu, cfg.input, []() { menu_dirty = true; }, [](int p) {
                 const char *n = ngl_player_pad_name(p);
@@ -1054,13 +1058,14 @@ void test_shot()
 } // namespace
 
 /* ---------- C interface for main.c --------------------------------------------------- */
-void present_game_settings(const char *game_path, int *region, int dip[10], int count[2], int *mvs, int *free_play)
+void present_game_settings(const char *game_path, int *region, int dip[10], int count[2], int *mvs, int *free_play, int *audio_mode)
 {
     ngl::Settings s = ngl::load_settings();
     ngl::GameSettings g = ngl::load_game_settings(ngl::game_settings_name(game_path));
     *region = g.region >= 0 ? g.region : s.region;
     *mvs = g.system >= 0 ? g.system : s.mvs;
     *free_play = s.free_play;
+    *audio_mode = s.audio_mode;
     for (int i = 0; i < 10; i++) dip[i] = g.dip[i];
     for (int i = 0; i < 2; i++) count[i] = g.count[i];
 }

@@ -45,11 +45,14 @@ unsigned long snd_stat_cmd, snd_stat_ymw, snd_stat_nmi_ack;
 static uint32_t ym_rate;
 static int ym_div = 144;            /* YM cycles per sample */
 static double ym_acc;                 /* fraction of YM samples */
+static std::vector<int32_t> ym_buf;   /* stereo pairs (L,R) of this frame */
 static std::vector<int16_t> out_ring; /* finished 44.1 kHz samples */
 static size_t ring_r, ring_w;
 static int16_t cd_buf[588 * 2 * 8];
 static int cd_avail, cd_idx;
 static double out_acc;                /* fraction of 44.1 kHz output samples */
+static int audio_mode;                /* 0 original, 1 clean DSP output */
+static int env_audio_mode = -1;
 
 extern "C" int sound_output_rate(void) { return OUT_RATE; }
 
@@ -63,9 +66,23 @@ extern "C" void sound_init(void)
     ym_div = (int)(YM_CLOCK / ym_rate + 0.5);
     out_ring.assign(OUT_RATE, 0);
     const char *lp_env = getenv("NGL_AUDIO_LP");
-    double lp_hz = lp_env && *lp_env ? strtod(lp_env, NULL) : 15000.0;
+    double lp_hz = lp_env && *lp_env ? strtod(lp_env, NULL) : 0.0;
     dsp_init((double)YM_CLOCK / ym_div, OUT_RATE, lp_hz, getenv("NGL_AUDIO_RAW") != NULL);
+    const char *mode_env = getenv("NGL_AUDIO_MODE");
+    if (mode_env && (!strcmp(mode_env, "clean") || !strcmp(mode_env, "dsp"))) env_audio_mode = 1;
+    if (mode_env && (!strcmp(mode_env, "original") || !strcmp(mode_env, "legacy"))) env_audio_mode = 0;
+    audio_mode = env_audio_mode >= 0 ? env_audio_mode : 0;
     pins = z80_init(&z80);
+}
+
+/* Select the output path. The original path is bit-identical to the direct digital mix used before the DSP
+   output chain; the clean path uses the filtered resampler. Switching drops a few queued milliseconds. */
+extern "C" void sound_set_output_mode(int mode)
+{
+    if (env_audio_mode >= 0) mode = env_audio_mode;
+    audio_mode = mode == 1 ? 1 : 0;
+    dsp_reset();
+    ring_r = ring_w;
 }
 
 extern "C" void sound_reset_z80(void)
@@ -169,7 +186,8 @@ extern "C" void sound_run_line(void)
         ym->generate(&o, 1);
         int32_t l = o.data[0] + o.data[2] / 2;
         int32_t r = o.data[1] + o.data[2] / 2;
-        dsp_put(l, r);
+        ym_buf.push_back(l);
+        ym_buf.push_back(r);
         ym_acc -= 1.0;
     }
 }
@@ -196,14 +214,48 @@ static void cdda_next(int32_t *l, int32_t *r)
     cd_idx++;
 }
 
-/* At the end of the frame: resample the YM stream through the analog output model and mix with CD-DA. */
+static inline int16_t clamp16(int32_t v) { return (int16_t)(v < -32768 ? -32768 : v > 32767 ? 32767 : v); }
+
+static bool ring_push(int16_t l, int16_t r)
+{
+    size_t next = (ring_w + 2) % out_ring.size();
+    if (next == ring_r) return false;   /* buffer full */
+    out_ring[ring_w] = l;
+    out_ring[ring_w + 1] = r;
+    ring_w = next;
+    return true;
+}
+
+/* At the end of the frame: use either the original direct digital mix, or resample the YM stream through
+   the clean output model and mix it with CD-DA at the original 3/4 relative level. */
 extern "C" void sound_end_frame(void)
 {
     out_acc += (double)OUT_RATE * LINES_PER_FRAME * Z80_CYC_PER_LINE / Z80_CLOCK;
     int n = (int)out_acc;
     out_acc -= n;
-    if (n <= 0) return;
+    if (n <= 0) { ym_buf.clear(); return; }
     if (n > 1024) n = 1024;                 /* 44.1/59.2 is about 745; 1024 is only a safety bound */
+
+    if (audio_mode == 0) {
+        size_t in_n = ym_buf.size() / 2;
+        for (int i = 0; i < n; i++) {
+            int32_t yl = 0, yr = 0;
+            if (in_n) {
+                double pos = (double)i * in_n / n;
+                size_t k = (size_t)pos;
+                if (k >= in_n) k = in_n - 1;
+                yl = ym_buf[k * 2]; yr = ym_buf[k * 2 + 1];
+            }
+            int32_t cl, cr;
+            cdda_next(&cl, &cr);
+            if (!ring_push(clamp16(yl + (cl * 3) / 4), clamp16(yr + (cr * 3) / 4))) break;
+        }
+        ym_buf.clear();
+        return;
+    }
+
+    for (size_t i = 0; i + 1 < ym_buf.size(); i += 2) dsp_put(ym_buf[i], ym_buf[i + 1]);
+    ym_buf.clear();
 
     static float chip[1024 * 2];
     static int16_t cd[1024 * 2], mixed[1024 * 2];
@@ -214,15 +266,10 @@ extern "C" void sound_end_frame(void)
         cd[i * 2] = (int16_t)cl;
         cd[i * 2 + 1] = (int16_t)cr;
     }
-    dsp_mix_output(mixed, chip, cd, got, 1.0f);
+    dsp_mix_output(mixed, chip, cd, got, 0.75f);
 
-    for (size_t i = 0; i < got; i++) {
-        size_t next = (ring_w + 2) % out_ring.size();
-        if (next == ring_r) break; /* buffer full */
-        out_ring[ring_w] = mixed[i * 2];
-        out_ring[ring_w + 1] = mixed[i * 2 + 1];
-        ring_w = next;
-    }
+    for (size_t i = 0; i < got; i++)
+        if (!ring_push(mixed[i * 2], mixed[i * 2 + 1])) break;
 }
 
 extern "C" int sound_fetch(int16_t *out, int max_frames)
@@ -275,6 +322,7 @@ extern "C" void sound_state(ngstate_t *s)
         ymfm::ymfm_saved_state ys(ybuf, false);
         ym->save_restore(ys);
         dsp_reset();
+        ym_buf.clear();
         ring_r = ring_w;
     }
 }

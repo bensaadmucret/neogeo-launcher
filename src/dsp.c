@@ -32,10 +32,11 @@
 #define M_PI 3.14159265358979323846
 #endif
 
-/* Gain applied to the normalized final mix. FM can already reach full
- * scale on its own; the analog sum with the SSG and CD audio needs
- * headroom, and the limiter catches what is left. */
-#define DSP_GAIN 0.7f
+/* Gain applied to the normalized final mix. Keep this at unity: the soft
+ * limiter already provides the analog-stage headroom handling, and a fixed
+ * attenuation makes games sound unnaturally quiet compared with the direct
+ * digital output. */
+#define DSP_GAIN 1.0f
 
 /* DC blocker corner, Hz. Anything below the audible band works; the
  * coupling caps on the board put it in the single digits. */

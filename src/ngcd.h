@@ -191,6 +191,7 @@ void sound_run_line(void);              /* one raster line of Z80 + YM */
 void sound_write_cmd(uint8_t cmd);
 int  sound_fetch(int16_t *out, int max_frames); /* 44.1 kHz Stereo */
 int  sound_output_rate(void);
+void sound_set_output_mode(int mode);   /* 0 original direct mix, 1 clean DSP output */
 void sound_end_frame(void);
 
 /* main.c */

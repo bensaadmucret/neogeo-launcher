@@ -37,6 +37,7 @@ struct Settings {
     int aspect = ASPECT_4_3;
     bool smooth = false;          /* bilinear filter when no shader is active */
     int volume = 100;             /* percent */
+    int audio_mode = 0;            /* 0 original direct mix, 1 clean filtered resampling */
     int frame_rate = 1;           /* 0 original (59.60 Hz, for VRR), 1 60 Hz with vsync, 2 auto (experimental) */
     std::string shader_dir;       /* optional own preset folder ("MY PRESETS"); the bundled ones are always listed */
     bool shader_on = false;
