@@ -19,6 +19,7 @@ static int spr_plane[4] = { 1, 0, 3, 2 };  /* NGCD: words byte-swapped compared 
 
 static uint32_t color_lut[0x10000];
 static uint8_t  hzoom_mask[16][16];  /* [zoom][source pixel] = visible? */
+static uint8_t  spr_decode_lut[4][256][8];  /* [plane][byte][bit] = pixel contribution */
 
 /* order in which pixels are added when zooming horizontally. */
 static const uint8_t hzoom_order[16] = { 8, 4, 12, 2, 14, 6, 10, 0, 9, 3, 15, 7, 13, 1, 11, 5 };
@@ -50,6 +51,14 @@ static void build_hzoom(void)
             hzoom_mask[z][hzoom_order[k]] = 1;
 }
 
+static void build_spr_decode_lut(void)
+{
+    for (int plane = 0; plane < 4; plane++)
+        for (int byte = 0; byte < 256; byte++)
+            for (int bit = 0; bit < 8; bit++)
+                spr_decode_lut[plane][byte][bit] = (uint8_t)(((byte >> bit) & 1) << spr_plane[plane]);
+}
+
 /* fallback if 000-lo.lo is missing: uniform line selection. */
 static void build_zoomy_fallback(void)
 {
@@ -71,6 +80,7 @@ void video_init(const char *lo_rom_path)
         memcpy(spr_plane, cart_planes, sizeof spr_plane);
     }
     if (pl && strlen(pl) == 4) for (int k = 0; k < 4; k++) spr_plane[k] = pl[k] - '0';
+    build_spr_decode_lut();
     extern bool cart_have_lo;
     bool ok = ng->sys == SYS_AES && cart_have_lo;   /* cartridge: table already from the set */
     if (!ok && lo_rom_path) {
@@ -145,6 +155,23 @@ static inline int spr_pixel(const uint8_t *tile, int x, int y)
     int s = x & 7;
     return ((p[0] >> s) & 1) << spr_plane[0] | ((p[1] >> s) & 1) << spr_plane[1] |
            ((p[2] >> s) & 1) << spr_plane[2] | ((p[3] >> s) & 1) << spr_plane[3];
+}
+
+static inline void spr_decode8(const uint8_t *tile, int blk, int y, uint8_t out[8])
+{
+    const uint8_t *p = tile + blk * 32 + (y & 7) * 4;
+    const uint8_t *p0 = spr_decode_lut[0][p[0]];
+    const uint8_t *p1 = spr_decode_lut[1][p[1]];
+    const uint8_t *p2 = spr_decode_lut[2][p[2]];
+    const uint8_t *p3 = spr_decode_lut[3][p[3]];
+    for (int x = 0; x < 8; x++) out[x] = (uint8_t)(p0[x] | p1[x] | p2[x] | p3[x]);
+}
+
+static inline void spr_decode16(const uint8_t *tile, int y, uint8_t out[16])
+{
+    int low = y >= 8;
+    spr_decode8(tile, 2 + low, y, out);      /* left half */
+    spr_decode8(tile, low, y, out + 8);      /* right half */
 }
 
 static inline int fix_pixel(const uint8_t *tile, int x, int y)
@@ -228,10 +255,12 @@ void video_render_line(int vpos, uint32_t *fb)
             uint16_t pbase = (uint16_t)((attr >> 8) << 4);
             bool hflip = attr & 1;
             int ox = x;
+            uint8_t pix[16];
+            spr_decode16(td, pix_row, pix);
             for (int k = 0; k < 16; k++) {
                 int sx = hflip ? 15 - k : k;
                 if (!hzoom_mask[zoom_x][k]) continue;
-                int c = spr_pixel(td, sx, pix_row);
+                int c = pix[sx];
                 int px = ox & 0x1FF;
                 if (c) line[px] = (uint16_t)(pbase | c) | 0x8000;
                 ox++;
